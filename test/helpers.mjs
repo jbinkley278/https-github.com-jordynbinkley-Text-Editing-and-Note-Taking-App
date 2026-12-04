@@ -142,7 +142,9 @@ export async function withServer(run) {
   const base = `http://127.0.0.1:${port}`;
   const jar = cookieJar();
 
-  async function request(path, { method = "GET", body, formData, jar: customJar, raw = false } = {}) {
+  async function request(path, {
+    method = "GET", body, formData, jar: customJar, raw = false, headers = {},
+  } = {}) {
     const activeJar = customJar ?? jar;
     const usingForm = formData instanceof FormData;
     const response = await fetch(`${base}${path}`, {
@@ -150,6 +152,7 @@ export async function withServer(run) {
       headers: {
         ...(body !== undefined && !usingForm ? { "Content-Type": "application/json" } : {}),
         ...(activeJar.header() ? { Cookie: activeJar.header() } : {}),
+        ...headers,
       },
       body: usingForm ? formData : body !== undefined ? JSON.stringify(body) : undefined,
     });

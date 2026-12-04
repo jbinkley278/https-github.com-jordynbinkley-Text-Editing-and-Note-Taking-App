@@ -31,6 +31,10 @@ export function parseMultipartFile(req) {
 
     const busboy = Busboy({
       headers: req.headers,
+      // Browsers send file names as UTF-8. The parser's default (latin1) turned
+      // "résumé.pdf" into "rÃ©sumÃ©.pdf" and produced names that could not be
+      // sent back in a download header.
+      defParamCharset: "utf8",
       limits: {
         files: 1,
         fileSize: ATTACHMENT_MAX_BYTES,

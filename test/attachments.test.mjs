@@ -3,8 +3,10 @@ import test from "node:test";
 import { withServer } from "./helpers.mjs";
 import {
   resolveAttachmentType,
+  sanitizeAttachmentFilename,
   sniffAttachmentContent,
 } from "../server/messages/fileTypes.js";
+import { contentDisposition } from "../server/messages/attachmentRoutes.js";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -208,6 +210,75 @@ test("non-members cannot upload or download; non-uploader members cannot delete;
       raw: true,
     });
     assert.equal(gone.status, 404);
+  });
+});
+
+test("file names with accents, non-Latin text, and macOS spacing survive upload and download", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, markJar } = await twoMemberGroup(request, cookieJar, register);
+    const names = [
+      "résumé – final.txt",
+      "レポート.txt",
+      // macOS screenshots put a narrow no-break space (U+202F) before AM/PM.
+      "Screenshot 2026-11-16 at 2.26.07\u202fPM.png",
+    ];
+    for (const name of names) {
+      const isPng = name.endsWith(".png");
+      const uploaded = await request(`/api/groups/${groupId}/messages/attachments`, {
+        method: "POST",
+        formData: fileForm(isPng ? PNG_1X1 : TXT_OK, name, isPng ? "image/png" : "text/plain"),
+      });
+      assert.equal(uploaded.status, 201, uploaded.data.error);
+      assert.equal(uploaded.data.attachment.fileName, name, "name must be stored as typed, not garbled");
+
+      const sent = await request(`/api/groups/${groupId}/messages`, {
+        method: "POST",
+        body: { text: "", attachmentId: uploaded.data.attachment.id },
+      });
+      assert.equal(sent.status, 201, sent.data.error);
+
+      const download = await request(
+        `/api/groups/${groupId}/attachments/${uploaded.data.attachment.id}`,
+        { jar: markJar, raw: true },
+      );
+      assert.equal(download.status, 200, `download of ${JSON.stringify(name)} must work`);
+      const header = download.response.headers.get("content-disposition");
+      assert.match(header, /^attachment; filename="[\x20-\x7e]*"; filename\*=UTF-8''/);
+      assert.ok(header.includes(`filename*=UTF-8''${encodeURIComponent(name)}`));
+    }
+  });
+});
+
+test("download header stays valid for any stored name", () => {
+  const legacyGarbled = "r\u00c3\u00a9sum\u00c3\u00a9 \u00e2\u0080\u0093 final.txt";
+  for (const name of [legacyGarbled, 'we"ird\\name.txt', "it's (final)*.pdf", "", null]) {
+    const header = contentDisposition(name);
+    assert.match(header, /^attachment; filename="[^"\\]*"; filename\*=UTF-8''[A-Za-z0-9%._~!$&+^`|-]*$/);
+    assert.match(header, /^[\x20-\x7e]+$/, "header value must be visible ASCII only");
+  }
+  assert.match(contentDisposition("photo.png", { inline: true }), /^inline; /);
+  assert.equal(
+    sanitizeAttachmentFilename("invoice\u202egnp.exe"),
+    "invoicegnp.exe",
+    "bidi override characters that disguise an extension are removed",
+  );
+});
+
+test("upload rate limit holds when requests arrive in parallel", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId } = await twoMemberGroup(request, cookieJar, register);
+    const attempts = 36; // limit is 30 per user per hour
+    const results = await Promise.all(
+      Array.from({ length: attempts }, (_, i) => request(`/api/groups/${groupId}/messages/attachments`, {
+        method: "POST",
+        formData: fileForm(TXT_OK, `burst-${i}.txt`, "text/plain"),
+      })),
+    );
+    const accepted = results.filter((r) => r.status === 201).length;
+    const limited = results.filter((r) => r.status === 429).length;
+    assert.equal(accepted + limited, attempts, "every request is either stored or rate limited");
+    assert.equal(accepted, 30, "a burst must not slip past the hourly limit");
+    assert.equal(limited, attempts - 30);
   });
 });
 

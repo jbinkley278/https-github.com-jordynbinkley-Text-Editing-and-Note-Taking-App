@@ -64,6 +64,21 @@ export const config = {
   /** "resend" | "memory" — tests set memory via EMAIL_ADAPTER */
   emailAdapter: process.env.EMAIL_ADAPTER ?? "resend",
 
+  /**
+   * How many reverse proxies sit in front of this server (0 = none).
+   * Client addresses for rate limits come from the connection itself unless
+   * this is set; then that many hops are read from the right-hand end of
+   * X-Forwarded-For. Entries a client adds to the header are never trusted.
+   */
+  trustProxyHops: Math.max(0, intEnv("TRUST_PROXY_HOPS", 0)),
+
+  // --- Chat attachment storage cleanup ---
+  /** Minutes between in-process cleanup runs for expired staged uploads. 0 disables. */
+  attachmentCleanupIntervalMs:
+    Math.max(0, intEnv("ATTACHMENT_CLEANUP_INTERVAL_MINUTES", 60)) * 60 * 1000,
+  /** When "1", scheduled runs also sweep GridFS files that have no metadata row. */
+  attachmentOrphanSweep: (process.env.ATTACHMENT_ORPHAN_SWEEP ?? "") === "1",
+
   /** When true, verify responses may include the plaintext code (never in production). */
   exposeDevVerificationCode:
     (process.env.EXPOSE_DEV_VERIFICATION_CODE ?? "") === "1"

@@ -32,30 +32,54 @@ export async function ensurePendingRegistrationIndexes(db) {
 async function bumpRateLimit(db, key, limit, windowMs) {
   const now = new Date();
   const windowStart = new Date(now.getTime() - windowMs);
-  const doc = await db.collection("registration_rate_limits").findOne({ key });
-  let count = 1;
-  let startedAt = now;
-  if (doc && doc.startedAt > windowStart) {
-    count = (doc.count ?? 0) + 1;
-    startedAt = doc.startedAt;
-  }
-  if (count > limit) {
-    return { ok: false, count, limit };
-  }
-  const expiresAt = new Date(startedAt.getTime() + windowMs);
-  await db.collection("registration_rate_limits").updateOne(
-    { key },
-    { $set: { key, count, startedAt, expiresAt, updatedAt: now } },
-    { upsert: true },
+  const limits = db.collection("registration_rate_limits");
+
+  // Start a fresh window once the previous one has fully elapsed.
+  await limits.updateOne(
+    { key, startedAt: { $lte: windowStart } },
+    {
+      $set: {
+        count: 0,
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + windowMs),
+        updatedAt: now,
+      },
+    },
   );
-  return { ok: true, count, limit };
+
+  // Count this request in one atomic step. Reading the total and writing it
+  // back separately let parallel requests all see the same count and pass.
+  const increment = () => limits.findOneAndUpdate(
+    { key },
+    {
+      $inc: { count: 1 },
+      $set: { updatedAt: now },
+      $setOnInsert: { startedAt: now, expiresAt: new Date(now.getTime() + windowMs) },
+    },
+    { upsert: true, returnDocument: "after" },
+  );
+  let result;
+  try {
+    result = await increment();
+  } catch (error) {
+    // Two first requests can race the upsert; the loser retries as an update.
+    if (error?.code !== 11000) throw error;
+    result = await increment();
+  }
+  const doc = result?.value ?? result;
+  const count = doc?.count ?? 1;
+  return { ok: count <= limit, count, limit };
 }
 
+/**
+ * The address the per-network limits are keyed on.
+ *
+ * req.ip is the connection's own address, or the trusted part of
+ * X-Forwarded-For when TRUST_PROXY_HOPS is configured (see server/app.js).
+ * The raw header is deliberately not read here: its first value is whatever
+ * the client chose to send, which let anyone pick a fresh "network" per request.
+ */
 function clientIp(req) {
-  const forwarded = req?.headers?.["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0].trim();
-  }
   return req?.ip || req?.socket?.remoteAddress || "unknown";
 }
 
@@ -308,20 +332,42 @@ export async function verifyPendingRegistration(db, {
     throw error;
   }
 
-  if ((pending.failedAttempts ?? 0) >= config.registrationCodeMaxAttempts) {
-    const error = new Error("Too many incorrect codes. Request a new verification code.");
-    error.status = 429;
+  // Reserve this attempt before looking at the code. The reservation is one
+  // atomic update tied to the current code, so parallel guesses cannot all read
+  // the same counter and each get a free try: at most
+  // REGISTRATION_CODE_MAX_ATTEMPTS codes are ever compared per issued code.
+  const maxAttempts = config.registrationCodeMaxAttempts;
+  const reservation = await db.collection("pending_registrations").findOneAndUpdate(
+    {
+      _id: pending._id,
+      codeHash: pending.codeHash,
+      failedAttempts: { $not: { $gte: maxAttempts } },
+    },
+    { $inc: { failedAttempts: 1 }, $set: { updatedAt: now } },
+    { returnDocument: "after" },
+  );
+  const reserved = reservation?.value ?? reservation;
+  if (!reserved?._id) {
+    const current = await db.collection("pending_registrations").findOne({ _id: pending._id });
+    if (!current) {
+      const error = new Error("This verification code was already used. Sign in or register again.");
+      error.status = 409;
+      throw error;
+    }
+    const replaced = current.codeHash !== pending.codeHash;
+    const error = new Error(
+      replaced
+        ? "Incorrect verification code."
+        : "Too many incorrect codes. Request a new verification code.",
+    );
+    error.status = replaced ? 401 : 429;
+    if (replaced) error.fields = { code: error.message };
     throw error;
   }
 
   const normalizedCode = String(code ?? "").trim();
   if (!/^\d{6}$/.test(normalizedCode) || !codesMatch(normalizedCode, pending.codeHash)) {
-    const failedAttempts = (pending.failedAttempts ?? 0) + 1;
-    await db.collection("pending_registrations").updateOne(
-      { _id: pending._id },
-      { $set: { failedAttempts, updatedAt: now } },
-    );
-    const remaining = Math.max(0, config.registrationCodeMaxAttempts - failedAttempts);
+    const remaining = Math.max(0, maxAttempts - (reserved.failedAttempts ?? maxAttempts));
     const error = new Error(
       remaining > 0
         ? "Incorrect verification code."

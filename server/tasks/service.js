@@ -133,13 +133,25 @@ export async function updateTask(db, groupIdRaw, taskIdRaw, user, fields) {
     patch.subtasks = normalizeStoredSubtasks(patch.subtasks);
   }
 
-  const updated = {
-    ...existing,
-    ...patch,
-    updatedBy: user._id,
-    updatedAt: new Date(),
-  };
-  await db.collection("tasks").replaceOne({ _id: taskId, groupId: group._id }, updated);
+  // Atomic field $set so concurrent patches to unrelated fields do not clobber each other.
+  const now = new Date();
+  const result = await db.collection("tasks").findOneAndUpdate(
+    { _id: taskId, groupId: group._id },
+    {
+      $set: {
+        ...patch,
+        updatedBy: user._id,
+        updatedAt: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+  const updated = result?.value ?? result;
+  if (!updated?._id) {
+    const error = new Error("Task not found.");
+    error.status = 404;
+    throw error;
+  }
 
   const title = updated.title;
   // Each activity entry is independent so one failure does not block the others.

@@ -4,13 +4,55 @@ import { config } from "../config.js";
 import { hashToken } from "../auth/sessions.js";
 import { ROLE_COORDINATOR, ROLE_MEMBER, roleLabel } from "./roles.js";
 
+/**
+ * Expired invitations are kept this long before MongoDB removes them, so the
+ * join screen can say "expired" instead of "invalid". (Removing them the moment
+ * they expired made every expired link look like a mistyped one.)
+ */
+export const INVITE_RETENTION_AFTER_EXPIRY_SECONDS = 30 * 24 * 60 * 60;
+
+function invitePurgeDate(expiresAt) {
+  return new Date(expiresAt.getTime() + INVITE_RETENTION_AFTER_EXPIRY_SECONDS * 1000);
+}
+
+/**
+ * Invitations are removed by a TTL index on `purgeAt` (expiry + retention).
+ *
+ * The earlier release used a TTL index directly on `expiresAt`. That index is
+ * dropped rather than altered: the earlier code recreates it on startup, so a
+ * rollback keeps working (it would refuse to start against an `expiresAt`
+ * index with different options).
+ */
+async function ensureInvitationExpiryIndex(db) {
+  const invitations = db.collection("invitations");
+  let indexes = [];
+  try {
+    indexes = await invitations.indexes();
+  } catch (error) {
+    if (!(error?.code === 26 || error?.codeName === "NamespaceNotFound")) throw error;
+  }
+  for (const index of indexes) {
+    const keys = Object.keys(index.key ?? {});
+    const isLegacyExpiryTtl = keys.length === 1
+      && keys[0] === "expiresAt"
+      && index.expireAfterSeconds !== undefined;
+    if (isLegacyExpiryTtl) await invitations.dropIndex(index.name);
+  }
+  await invitations.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 });
+  // Invitations written before this field existed.
+  await invitations.updateMany(
+    { purgeAt: { $exists: false }, expiresAt: { $type: "date" } },
+    [{ $set: { purgeAt: { $add: ["$expiresAt", INVITE_RETENTION_AFTER_EXPIRY_SECONDS * 1000] } } }],
+  );
+}
+
 export async function ensureGroupIndexes(db) {
   await db.collection("groups").createIndex({ createdAt: -1 });
   await db.collection("memberships").createIndex({ userId: 1, groupId: 1 }, { unique: true });
   await db.collection("memberships").createIndex({ groupId: 1 });
   await db.collection("invitations").createIndex({ codeHash: 1 }, { unique: true });
   await db.collection("invitations").createIndex({ groupId: 1, createdAt: -1 });
-  await db.collection("invitations").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await ensureInvitationExpiryIndex(db);
 }
 
 export function asObjectId(id, label = "id") {
@@ -143,6 +185,7 @@ export async function createInvitation(db, groupIdRaw, user) {
     createdBy: user._id,
     createdAt: now,
     expiresAt,
+    purgeAt: invitePurgeDate(expiresAt),
     revokedAt: null,
   });
   return {

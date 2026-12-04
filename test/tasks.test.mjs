@@ -100,6 +100,129 @@ test("task CRUD, status change, and subtask updates persist for group members", 
   });
 });
 
+test("concurrent task patches to different fields both persist", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, memberJar } = await createGroupWithMember(request, cookieJar, register);
+    const created = await request(`/api/groups/${groupId}/tasks`, {
+      method: "POST",
+      body: {
+        title: "Shared draft",
+        description: "original",
+        dueDate: "2026-11-20",
+        status: "todo",
+        priority: "low",
+      },
+    });
+    assert.equal(created.status, 201);
+    const taskId = created.data.task.id;
+
+    const [statusPatch, titlePatch] = await Promise.all([
+      request(`/api/groups/${groupId}/tasks/${taskId}`, {
+        method: "PATCH",
+        body: { status: "progress" },
+        jar: memberJar,
+      }),
+      request(`/api/groups/${groupId}/tasks/${taskId}`, {
+        method: "PATCH",
+        body: { title: "Shared draft (renamed)", description: "updated notes" },
+      }),
+    ]);
+    assert.equal(statusPatch.status, 200, statusPatch.data.error);
+    assert.equal(titlePatch.status, 200, titlePatch.data.error);
+
+    const detail = await request(`/api/groups/${groupId}/tasks/${taskId}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.data.task.status, "progress", "status patch must not be lost");
+    assert.equal(detail.data.task.title, "Shared draft (renamed)", "title patch must not be lost");
+    assert.equal(detail.data.task.description, "updated notes");
+  });
+});
+
+test("a save that carries only the edited field does not revert a teammate's earlier move", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, memberJar } = await createGroupWithMember(request, cookieJar, register);
+    const created = await request(`/api/groups/${groupId}/tasks`, {
+      method: "POST",
+      body: {
+        title: "Slides",
+        description: "v1",
+        dueDate: "2026-11-21",
+        status: "todo",
+        priority: "medium",
+        subtasks: [{ title: "Outline", done: false }],
+      },
+    });
+    assert.equal(created.status, 201);
+    const taskId = created.data.task.id;
+    const originalSubtasks = created.data.task.subtasks;
+
+    // Teammate moves the task and ticks the checklist while the coordinator's
+    // edit dialog (opened earlier) is still showing the old values.
+    const moved = await request(`/api/groups/${groupId}/tasks/${taskId}`, {
+      method: "PATCH",
+      body: {
+        status: "done",
+        subtasks: originalSubtasks.map((s) => ({ ...s, done: true })),
+      },
+      jar: memberJar,
+    });
+    assert.equal(moved.status, 200, moved.data.error);
+
+    // The dialog now sends just the field the coordinator changed.
+    const renamed = await request(`/api/groups/${groupId}/tasks/${taskId}`, {
+      method: "PATCH",
+      body: { description: "v2 with speaker notes" },
+    });
+    assert.equal(renamed.status, 200, renamed.data.error);
+    assert.equal(renamed.data.task.status, "done", "response reflects the merged record");
+
+    const detail = await request(`/api/groups/${groupId}/tasks/${taskId}`);
+    assert.equal(detail.data.task.description, "v2 with speaker notes");
+    assert.equal(detail.data.task.status, "done", "teammate's status move must survive");
+    assert.equal(detail.data.task.subtasks[0].done, true, "teammate's checklist tick must survive");
+  });
+});
+
+test("same-field conflicts resolve as last write wins with a consistent author", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, coordinatorId, memberId, memberJar } = await createGroupWithMember(
+      request,
+      cookieJar,
+      register,
+    );
+    const created = await request(`/api/groups/${groupId}/tasks`, {
+      method: "POST",
+      body: { title: "Budget", dueDate: "2026-11-22", priority: "medium" },
+    });
+    assert.equal(created.status, 201);
+    const taskId = created.data.task.id;
+
+    const [byMember, byCoordinator] = await Promise.all([
+      request(`/api/groups/${groupId}/tasks/${taskId}`, {
+        method: "PATCH",
+        body: { priority: "high" },
+        jar: memberJar,
+      }),
+      request(`/api/groups/${groupId}/tasks/${taskId}`, {
+        method: "PATCH",
+        body: { priority: "low" },
+      }),
+    ]);
+    // Policy: neither request is rejected; the later write is the stored value.
+    assert.equal(byMember.status, 200, byMember.data.error);
+    assert.equal(byCoordinator.status, 200, byCoordinator.data.error);
+
+    const detail = await request(`/api/groups/${groupId}/tasks/${taskId}`);
+    const { priority, updatedBy } = detail.data.task;
+    assert.ok(["high", "low"].includes(priority), "stored value is one of the two writes, never a blend");
+    assert.equal(
+      updatedBy,
+      priority === "high" ? memberId : coordinatorId,
+      "value and author come from the same (last) write",
+    );
+  });
+});
+
 test("invalid assignee is rejected", async () => {
   await withServer(async ({ request, cookieJar, register }) => {
     const { groupId } = await createGroupWithMember(request, cookieJar, register);

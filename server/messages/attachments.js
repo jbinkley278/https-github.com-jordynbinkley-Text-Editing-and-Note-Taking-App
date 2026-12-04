@@ -13,18 +13,61 @@ export const ATTACHMENT_META = "chat_attachment_meta";
 export const STAGED_TTL_MS = 60 * 60 * 1000;
 export const UPLOAD_RATE_LIMIT_PER_HOUR = 30;
 
+/**
+ * Attachment lifecycle (metadata row is the source of truth for the GridFS file):
+ *
+ *   staged   uploaded, not yet sent; usable by its uploader until `expiresAt`
+ *   attached linked to a chat message; downloadable by group members
+ *   purging  claimed for removal; hidden from every read path while the GridFS
+ *            bytes and then the row itself are deleted (retried by cleanup)
+ *
+ * A row is only ever removed after its bytes are gone, so stored files do not
+ * lose the record that points at them. See attachmentCleanup.js.
+ */
+export const STATUS_STAGED = "staged";
+export const STATUS_ATTACHED = "attached";
+export const STATUS_PURGING = "purging";
+
 export function getAttachmentBucket(db) {
   return new GridFSBucket(db, { bucketName: ATTACHMENT_BUCKET });
 }
 
+/**
+ * Earlier releases expired staged rows with a MongoDB TTL index. TTL removes only
+ * the metadata row, which left the GridFS file and chunks behind with nothing
+ * pointing at them. Expiry is now handled by attachmentCleanup.js, so the TTL
+ * index is retired here (idempotent; safe when the collection does not exist).
+ */
+async function dropLegacyStagedTtlIndex(db) {
+  let indexes;
+  try {
+    indexes = await db.collection(ATTACHMENT_META).indexes();
+  } catch (error) {
+    if (error?.code === 26 || error?.codeName === "NamespaceNotFound") return;
+    throw error;
+  }
+  for (const index of indexes) {
+    const keys = Object.keys(index.key ?? {});
+    const isLegacyTtl = keys.length === 1
+      && keys[0] === "expiresAt"
+      && index.expireAfterSeconds !== undefined;
+    if (isLegacyTtl) {
+      await db.collection(ATTACHMENT_META).dropIndex(index.name);
+    }
+  }
+}
+
 export async function ensureAttachmentIndexes(db) {
+  await dropLegacyStagedTtlIndex(db);
   await db.collection(ATTACHMENT_META).createIndex({ groupId: 1, createdAt: -1 });
   await db.collection(ATTACHMENT_META).createIndex({ uploaderId: 1, createdAt: -1 });
   await db.collection(ATTACHMENT_META).createIndex({ messageId: 1 }, { sparse: true });
-  await db.collection(ATTACHMENT_META).createIndex(
-    { expiresAt: 1 },
-    { expireAfterSeconds: 0, partialFilterExpression: { status: "staged" } },
-  );
+  // Cleanup selects expired staged rows and rows stuck in purging.
+  await db.collection(ATTACHMENT_META).createIndex({ status: 1, expiresAt: 1 });
+  // Orphan sweep asks "does any row point at this GridFS file?"
+  await db.collection(ATTACHMENT_META).createIndex({ gridFsFileId: 1 });
+  // Cleanup rechecks whether a message still references an attachment.
+  await db.collection("messages").createIndex({ attachmentId: 1 }, { sparse: true });
   await db.collection("attachment_upload_rate_limits").createIndex({ key: 1 }, { unique: true });
   await db.collection("attachment_upload_rate_limits").createIndex(
     { expiresAt: 1 },
@@ -54,31 +97,46 @@ async function bumpUploadRateLimit(db, userId) {
   const now = new Date();
   const windowMs = 60 * 60 * 1000;
   const windowStart = new Date(now.getTime() - windowMs);
-  const doc = await db.collection("attachment_upload_rate_limits").findOne({ key });
-  let count = 1;
-  let startedAt = now;
-  if (doc && doc.startedAt > windowStart) {
-    count = (doc.count ?? 0) + 1;
-    startedAt = doc.startedAt;
+  const limits = db.collection("attachment_upload_rate_limits");
+
+  // Start a fresh window once the previous one has fully elapsed.
+  await limits.updateOne(
+    { key, startedAt: { $lte: windowStart } },
+    {
+      $set: {
+        count: 0,
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + windowMs),
+        updatedAt: now,
+      },
+    },
+  );
+
+  // Count this upload in one atomic step so parallel requests cannot all read
+  // the same "current" total and slip past the limit together.
+  const increment = () => limits.findOneAndUpdate(
+    { key },
+    {
+      $inc: { count: 1 },
+      $set: { updatedAt: now },
+      $setOnInsert: { key, startedAt: now, expiresAt: new Date(now.getTime() + windowMs) },
+    },
+    { upsert: true, returnDocument: "after" },
+  );
+  let result;
+  try {
+    result = await increment();
+  } catch (error) {
+    // Two first-ever uploads can race the upsert; the loser retries as an update.
+    if (error?.code !== 11000) throw error;
+    result = await increment();
   }
-  if (count > UPLOAD_RATE_LIMIT_PER_HOUR) {
+  const doc = result?.value ?? result;
+  if ((doc?.count ?? 1) > UPLOAD_RATE_LIMIT_PER_HOUR) {
     const error = new Error("Too many attachment uploads. Try again later.");
     error.status = 429;
     throw error;
   }
-  await db.collection("attachment_upload_rate_limits").updateOne(
-    { key },
-    {
-      $set: {
-        key,
-        count,
-        startedAt,
-        expiresAt: new Date(startedAt.getTime() + windowMs),
-        updatedAt: now,
-      },
-    },
-    { upsert: true },
-  );
 }
 
 /**
@@ -149,7 +207,7 @@ export async function stageAttachment(db, groupIdRaw, user, { buffer, filename, 
     originalName: resolved.filename,
     contentType: resolved.contentType,
     size: buffer.length,
-    status: "staged",
+    status: STATUS_STAGED,
     messageId: null,
     createdAt: now,
     updatedAt: now,
@@ -180,7 +238,7 @@ export async function getAttachmentForMember(db, groupIdRaw, attachmentIdRaw, us
   const doc = await db.collection(ATTACHMENT_META).findOne({
     _id: attachmentId,
     groupId: group._id,
-    status: { $in: ["staged", "attached"] },
+    status: { $in: [STATUS_STAGED, STATUS_ATTACHED] },
   });
   if (!doc) {
     const error = new Error("Attachment not found.");
@@ -208,12 +266,15 @@ export async function consumeStagedAttachment(db, {
       _id: attachmentId,
       groupId,
       uploaderId: userId,
-      status: "staged",
+      status: STATUS_STAGED,
       messageId: null,
+      // Expired uploads are no longer attachable. Cleanup only claims rows that
+      // expired at least a grace period ago, so the two can never overlap.
+      expiresAt: { $gt: now },
     },
     {
       $set: {
-        status: "attached",
+        status: STATUS_ATTACHED,
         messageId,
         updatedAt: now,
       },
@@ -233,7 +294,7 @@ export async function consumeStagedAttachment(db, {
 
 export async function openAttachmentDownload(db, groupIdRaw, attachmentIdRaw, userId) {
   const { membership, doc } = await getAttachmentForMember(db, groupIdRaw, attachmentIdRaw, userId);
-  if (doc.status === "staged" && String(doc.uploaderId) !== String(userId)) {
+  if (doc.status === STATUS_STAGED && String(doc.uploaderId) !== String(userId)) {
     // Other members should not download unfinished drafts.
     const error = new Error("Attachment not found.");
     error.status = 404;
@@ -256,28 +317,71 @@ export async function deleteAttachment(db, groupIdRaw, attachmentIdRaw, user) {
     throw error;
   }
 
-  const bucket = getAttachmentBucket(db);
-  await bucket.delete(doc.gridFsFileId).catch(() => {});
-  await db.collection(ATTACHMENT_META).deleteOne({ _id: doc._id });
+  // Claim first: from here on no read path returns the attachment and no
+  // message can attach it. A second concurrent delete finds nothing to claim.
+  const now = new Date();
+  const claimed = await db.collection(ATTACHMENT_META).findOneAndUpdate(
+    { _id: doc._id, status: { $in: [STATUS_STAGED, STATUS_ATTACHED] } },
+    { $set: { status: STATUS_PURGING, purgeStartedAt: now, updatedAt: now } },
+    { returnDocument: "after" },
+  );
+  const row = claimed?.value ?? claimed;
+  if (!row?._id) return { ok: true, id: String(doc._id) };
 
-  if (doc.messageId) {
+  if (row.messageId) {
     await db.collection("messages").updateOne(
-      { _id: doc.messageId, groupId: doc.groupId },
+      { _id: row.messageId, groupId: row.groupId },
       {
         $unset: { attachmentId: "", attachment: "" },
-        $set: { attachmentRemovedAt: new Date() },
+        $set: { attachmentRemovedAt: now },
       },
     );
   }
 
+  // If storage is unavailable the row stays in "purging" and cleanup retries;
+  // the row is never dropped while its bytes might still exist.
+  try {
+    await purgeClaimedAttachment(db, row);
+  } catch (error) {
+    console.warn(`Attachment ${String(row._id)} bytes not removed yet; cleanup will retry.`, error?.message ?? error);
+  }
+
   return { ok: true, id: String(doc._id) };
+}
+
+/** GridFS reports a missing file as a generic runtime error; treat it as already deleted. */
+export function isGridFsFileNotFound(error) {
+  return /File not found for id/i.test(String(error?.message ?? ""));
+}
+
+/**
+ * Delete a GridFS file and its chunks. Succeeds when the file is already gone
+ * (the driver removes any leftover chunks before reporting "not found").
+ */
+export async function deleteGridFsFile(db, fileId) {
+  try {
+    await getAttachmentBucket(db).delete(fileId);
+    return { existed: true };
+  } catch (error) {
+    if (isGridFsFileNotFound(error)) return { existed: false };
+    throw error;
+  }
+}
+
+/**
+ * Finish removing a row already claimed as "purging": bytes first, row second.
+ * Safe to repeat after a failure at either step.
+ */
+export async function purgeClaimedAttachment(db, row) {
+  await deleteGridFsFile(db, row.gridFsFileId);
+  await db.collection(ATTACHMENT_META).deleteOne({ _id: row._id, status: STATUS_PURGING });
 }
 
 export async function attachmentByIdMap(db, ids) {
   if (!ids?.length) return new Map();
   const objectIds = ids.map((id) => (id instanceof ObjectId ? id : asObjectId(id, "attachment id")));
   const docs = await db.collection(ATTACHMENT_META)
-    .find({ _id: { $in: objectIds }, status: "attached" })
+    .find({ _id: { $in: objectIds }, status: STATUS_ATTACHED })
     .toArray();
   return new Map(docs.map((d) => [String(d._id), d]));
 }
@@ -288,4 +392,5 @@ export async function clearAttachmentStorage(db) {
   await db.collection("attachment_upload_rate_limits").deleteMany({});
   await db.collection(`${ATTACHMENT_BUCKET}.files`).deleteMany({});
   await db.collection(`${ATTACHMENT_BUCKET}.chunks`).deleteMany({});
+  await db.collection("maintenance_state").deleteMany({});
 }

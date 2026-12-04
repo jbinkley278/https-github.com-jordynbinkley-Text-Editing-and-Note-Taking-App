@@ -76,7 +76,10 @@ function isZipContainer(buf) {
 
 export function sanitizeAttachmentFilename(name) {
   const base = path.basename(String(name ?? "").replace(/\\/g, "/")).trim();
-  const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, ATTACHMENT_MAX_FILENAME);
+  // Drop C0/C1 control characters and bidi overrides (which can disguise an extension).
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .slice(0, ATTACHMENT_MAX_FILENAME);
   return cleaned || "attachment";
 }
 

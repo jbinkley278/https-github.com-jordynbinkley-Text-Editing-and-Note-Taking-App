@@ -46,7 +46,7 @@ body.signed-out .sidebar,
 body.signed-out .tabbar,
 body.signed-out .group-name { display: none !important; }
 body.signed-out .layout,
-body.no-group .layout { grid-template-columns: 1fr; min-height: calc(100vh - 60px); }
+body.no-group .layout { grid-template-columns: minmax(0, 1fr); min-height: calc(100vh - 60px); }
 body.signed-out main { max-width: none; display: grid; place-items: center; }
 body.no-group .sidebar,
 body.no-group .tabbar { display: none !important; }
@@ -239,7 +239,7 @@ dialog [aria-invalid="true"] { border-color: var(--red); }
   .calendar-wrap { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
   main { padding-bottom: 96px; }
   .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; background: var(--card); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }

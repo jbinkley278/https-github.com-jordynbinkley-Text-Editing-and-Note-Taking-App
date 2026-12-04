@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withServer } from "./helpers.mjs";
+import { config, withServer } from "./helpers.mjs";
 
 const uniqueEmail = () => `user_${Date.now()}_${Math.random().toString(16).slice(2)}@example.com`;
 
@@ -109,6 +109,60 @@ test("incorrect verification code is rejected and pending user cannot log in", a
   });
 });
 
+test("parallel wrong codes cannot buy extra guesses beyond the attempt limit", async () => {
+  await withServer(async ({ request, jar, emailAdapter }) => {
+    const email = uniqueEmail();
+    const pending = await request("/api/auth/register", {
+      method: "POST",
+      body: { name: "Guess Target", email, password: "password123", turnstileToken: "test-token" },
+    });
+    assert.equal(pending.status, 200);
+    const realCode = pending.data.devCode ?? emailAdapter.sent.at(-1).code;
+
+    const max = config.registrationCodeMaxAttempts;
+    const guesses = [];
+    for (let i = 0; guesses.length < max * 4; i += 1) {
+      const guess = String(100000 + i);
+      if (guess !== realCode) guesses.push(guess);
+    }
+    const results = await Promise.all(guesses.map((code) => request("/api/auth/verify-email", {
+      method: "POST",
+      body: { email, code },
+    })));
+
+    const statuses = results.map((r) => r.status);
+    assert.ok(statuses.every((status) => status === 401 || status === 429), `unexpected statuses: ${statuses}`);
+    assert.equal(
+      statuses.filter((status) => status === 401).length,
+      max - 1,
+      "only the attempts below the limit are answered as a plain wrong code",
+    );
+
+    // Every allowed attempt is spent, so even the correct code is now refused
+    // until a new code is requested.
+    const late = await request("/api/auth/verify-email", {
+      method: "POST",
+      body: { email, code: realCode },
+    });
+    assert.equal(late.status, 429);
+    assert.equal(jar.hasSession(), false);
+  });
+});
+
+test("the per-network verification limit holds under parallel requests", async () => {
+  await withServer(async ({ request }) => {
+    const limit = config.registrationMaxVerifyPerIpPerHour;
+    const results = await Promise.all(Array.from({ length: limit + 8 }, () => request("/api/auth/verify-email", {
+      method: "POST",
+      body: { email: uniqueEmail(), code: "123456" },
+    })));
+    const limited = results.filter((r) => r.status === 429).length;
+    const passedLimiter = results.filter((r) => r.status === 404).length;
+    assert.equal(passedLimiter, limit);
+    assert.equal(limited, 8);
+  });
+});
+
 test("incorrect password is rejected after verified registration", async () => {
   await withServer(async ({ request, jar, register }) => {
     const { email } = await register("Login User");
@@ -156,6 +210,51 @@ test("logout invalidates the session cookie", async () => {
 
     const me = await request("/api/auth/me");
     assert.equal(me.status, 401);
+  });
+});
+
+test("a session token captured before logout is rejected afterwards", async () => {
+  await withServer(async ({ request, jar, register }) => {
+    await register("Replay User");
+    const group = await request("/api/groups", { method: "POST", body: { name: "Replay Lab" } });
+    assert.equal(group.status, 201);
+
+    // Keep a copy of the cookie the way a second tab or a stolen header would.
+    const capturedCookie = jar.header();
+    assert.ok(capturedCookie, "expected a session cookie before logout");
+    const replayJar = { header: () => capturedCookie, store() {} };
+    assert.equal((await request("/api/auth/me", { jar: replayJar })).status, 200);
+
+    const logout = await request("/api/auth/logout", { method: "POST", body: {} });
+    assert.equal(logout.status, 200);
+
+    // The server must have destroyed the session, not just cleared the browser cookie.
+    assert.equal((await request("/api/auth/me", { jar: replayJar })).status, 401);
+    assert.equal((await request("/api/groups", { jar: replayJar })).status, 401);
+    assert.equal(
+      (await request(`/api/groups/${group.data.group.id}/tasks`, { jar: replayJar })).status,
+      401,
+    );
+  });
+});
+
+test("logout reports failure instead of success when the database is unavailable", async () => {
+  await withServer(async ({ request, jar, register }) => {
+    await register("Offline Logout User");
+    const capturedCookie = jar.header();
+    const replayJar = { header: () => capturedCookie, store() {} };
+
+    // Readiness is dropped the same way a lost connection drops it.
+    const { closeDb, becomeReady } = await import("../server/db.js");
+    await closeDb();
+    const logout = await request("/api/auth/logout", { method: "POST", body: {}, jar: replayJar });
+    assert.equal(logout.status, 503, "must not claim the session was ended");
+    assert.notEqual(logout.data.ok, true);
+
+    // Once the database is back the same session is still valid: nothing was half-cleared.
+    const { validatedTestTarget } = await import("./helpers.mjs");
+    await becomeReady({ uri: validatedTestTarget.uri });
+    assert.equal((await request("/api/auth/me", { jar: replayJar })).status, 200);
   });
 });
 

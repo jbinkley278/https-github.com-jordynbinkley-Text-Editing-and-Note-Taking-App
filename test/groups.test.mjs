@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ObjectId } from "mongodb";
 import { withServer } from "./helpers.mjs";
-import { mutateInvitationForTests } from "../server/groups/service.js";
+import {
+  INVITE_RETENTION_AFTER_EXPIRY_SECONDS,
+  ensureGroupIndexes,
+  mutateInvitationForTests,
+} from "../server/groups/service.js";
 import { emptyWorkspaceState, seedState, STORAGE_KEY } from "../src/store.js";
 
 test("creating a group makes the creator Team Coordinator and lists the group", async () => {
@@ -121,6 +126,65 @@ test("invalid, expired, and revoked invitations are rejected", async () => {
     });
     assert.equal(afterRevoke.status, 410);
     assert.match(afterRevoke.data.error, /revoked/i);
+  });
+});
+
+test("expired invitations are retained so they keep reporting 'expired', not 'invalid'", async () => {
+  await withServer(async ({ request, register, db }) => {
+    const invitations = db.collection("invitations");
+    const indexOn = async (field) => (await invitations.indexes())
+      .find((index) => JSON.stringify(index.key) === JSON.stringify({ [field]: 1 }));
+
+    // Earlier releases removed invitations the moment they expired; within a
+    // minute MongoDB deleted the record and the join screen said "invalid".
+    const existing = await indexOn("expiresAt");
+    if (existing) await invitations.dropIndex(existing.name);
+    await invitations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    const legacyExpiry = new Date(Date.now() + 60 * 60 * 1000);
+    const legacy = await invitations.insertOne({
+      groupId: new ObjectId(),
+      codeHash: `legacy-${Date.now()}`,
+      createdAt: new Date(),
+      expiresAt: legacyExpiry,
+      revokedAt: null,
+    });
+
+    await ensureGroupIndexes(db);
+    await ensureGroupIndexes(db); // repeatable
+    assert.equal(await indexOn("expiresAt"), undefined, "the immediate-expiry index is retired");
+    assert.equal((await indexOn("purgeAt")).expireAfterSeconds, 0);
+    assert.ok(INVITE_RETENTION_AFTER_EXPIRY_SECONDS >= 7 * 24 * 60 * 60);
+
+    // Invitations created by the earlier release get a removal date too.
+    const migrated = await invitations.findOne({ _id: legacy.insertedId });
+    assert.equal(
+      migrated.purgeAt.getTime(),
+      legacyExpiry.getTime() + INVITE_RETENTION_AFTER_EXPIRY_SECONDS * 1000,
+    );
+
+    // Rolling back must work: the earlier release creates its own index on
+    // startup, and that has to succeed against a database this release touched.
+    await invitations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    await ensureGroupIndexes(db); // and rolling forward again
+
+    // An invitation that expired days ago is still answered accurately.
+    await register("Coordinator Retention");
+    const group = await request("/api/groups", { method: "POST", body: { name: "Retention Lab" } });
+    const invite = await request(`/api/groups/${group.data.group.id}/invitations`, {
+      method: "POST",
+      body: {},
+    });
+    await mutateInvitationForTests(db, invite.data.invitation.id, {
+      expiresAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+    });
+    const preview = await request(
+      `/api/groups/invitations/preview?code=${encodeURIComponent(invite.data.invitation.code)}`,
+    );
+    assert.equal(preview.status, 410);
+    assert.match(preview.data.error, /expired/i);
+
+    const stored = await invitations.findOne({ _id: new ObjectId(invite.data.invitation.id) });
+    assert.ok(stored.purgeAt instanceof Date, "new invitations carry a removal date");
   });
 });
 

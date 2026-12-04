@@ -67,6 +67,45 @@ test("event CRUD persists meetings with date and optional timed timezone", async
   });
 });
 
+test("concurrent event patches to different fields both persist", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, markJar } = await memberGroup(request, cookieJar, register);
+    const created = await request(`/api/groups/${groupId}/events`, {
+      method: "POST",
+      body: {
+        title: "Sync",
+        date: "2026-11-18",
+        startTime: "10:00",
+        timeZone: "UTC",
+        description: "kickoff",
+      },
+    });
+    assert.equal(created.status, 201);
+    const eventId = created.data.event.id;
+
+    const [timePatch, titlePatch] = await Promise.all([
+      request(`/api/groups/${groupId}/events/${eventId}`, {
+        method: "PATCH",
+        body: { startTime: "11:15", timeZone: "America/Chicago" },
+        jar: markJar,
+      }),
+      request(`/api/groups/${groupId}/events/${eventId}`, {
+        method: "PATCH",
+        body: { title: "Sync (renamed)", description: "agenda updated" },
+      }),
+    ]);
+    assert.equal(timePatch.status, 200, timePatch.data.error);
+    assert.equal(titlePatch.status, 200, titlePatch.data.error);
+
+    const detail = await request(`/api/groups/${groupId}/events/${eventId}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.data.event.startTime, "11:15", "time patch must not be lost");
+    assert.equal(detail.data.event.timeZone, "America/Chicago");
+    assert.equal(detail.data.event.title, "Sync (renamed)", "title patch must not be lost");
+    assert.equal(detail.data.event.description, "agenda updated");
+  });
+});
+
 test("event validation rejects blank title and bad dates/times", async () => {
   await withServer(async ({ request, cookieJar, register }) => {
     const { groupId } = await memberGroup(request, cookieJar, register);

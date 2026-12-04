@@ -198,7 +198,11 @@ test("eventual recovery from startup marks ready after indexes without restartin
 test("post-ready connection loss clears readiness, returns 503, and recovers with indexes", async () => {
   stopDbReconnect();
   await closeDb();
-  assert.equal(validatedTestTarget.database, "groupflow_test");
+  assert.ok(
+    validatedTestTarget.database.endsWith("_test"),
+    "integration tests must use a dedicated *_test database",
+  );
+  assert.notEqual(validatedTestTarget.database, "groupflow");
 
   let indexPasses = 0;
   startDbReconnect({

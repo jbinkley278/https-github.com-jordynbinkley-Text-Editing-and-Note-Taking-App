@@ -61,6 +61,64 @@ test("own messages are excluded from unread; others increase until marked read",
   });
 });
 
+test("concurrent older read requests cannot move the cursor backward", async () => {
+  await withServer(async ({ request, cookieJar, register }) => {
+    const { groupId, markJar } = await johnMarkGroup(request, cookieJar, register);
+
+    const first = await request(`/api/groups/${groupId}/messages`, {
+      method: "POST",
+      body: { text: "one" },
+    });
+    const second = await request(`/api/groups/${groupId}/messages`, {
+      method: "POST",
+      body: { text: "two" },
+    });
+    const third = await request(`/api/groups/${groupId}/messages`, {
+      method: "POST",
+      body: { text: "three" },
+    });
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.equal(third.status, 201);
+
+    // Fire a newer cursor advance alongside many older ones (simulates racing clients).
+    const results = await Promise.all([
+      request(`/api/groups/${groupId}/messages/read`, {
+        method: "POST",
+        body: { upToMessageId: third.data.message.id },
+        jar: markJar,
+      }),
+      request(`/api/groups/${groupId}/messages/read`, {
+        method: "POST",
+        body: { upToMessageId: first.data.message.id },
+        jar: markJar,
+      }),
+      request(`/api/groups/${groupId}/messages/read`, {
+        method: "POST",
+        body: { upToMessageId: second.data.message.id },
+        jar: markJar,
+      }),
+      request(`/api/groups/${groupId}/messages/read`, {
+        method: "POST",
+        body: { upToMessageId: first.data.message.id },
+        jar: markJar,
+      }),
+    ]);
+    for (const result of results) {
+      assert.equal(result.status, 200, result.data.error);
+    }
+
+    const unread = await request(`/api/groups/${groupId}/messages/unread`, { jar: markJar });
+    assert.equal(unread.status, 200);
+    assert.equal(
+      unread.data.lastReadMessageId,
+      third.data.message.id,
+      "cursor must remain at the newest concurrent advance",
+    );
+    assert.equal(unread.data.unreadCount, 0);
+  });
+});
+
 test("read cursor advances only through upToMessageId and ignores stale older requests", async () => {
   await withServer(async ({ request, cookieJar, register }) => {
     const { groupId, markJar } = await johnMarkGroup(request, cookieJar, register);
