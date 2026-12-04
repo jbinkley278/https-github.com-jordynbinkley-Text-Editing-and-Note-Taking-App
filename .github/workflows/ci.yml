@@ -1,0 +1,68 @@
+name: CI
+
+# Runs the project's existing checks. No deployment, no secrets.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Safety, syntax, and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # A MongoDB that exists only for this job and is discarded afterwards.
+    services:
+      mongodb:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The test suite refuses to run unless this names a database ending in
+      # "_test", and it only ever clears that database. MONGODB_URI (the
+      # application database) is deliberately not set here.
+      MONGODB_URI_TEST: mongodb://127.0.0.1:27017/groupflow_ci_test
+      # Verification emails stay in memory; nothing is sent.
+      EMAIL_ADAPTER: memory
+      # Cloudflare's published always-pass test keys. Not credentials.
+      TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+      TURNSTILE_SECRET_KEY: 1x0000000000000000000000000000000AA
+      # Placeholder for hashing test verification codes. Not a real secret.
+      REGISTRATION_CODE_PEPPER: ci-only-placeholder-not-a-secret
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Database safety checks
+        run: npm run test:safety
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Test suite
+        run: npm test
