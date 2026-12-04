@@ -11,21 +11,26 @@ import {
   fetchUnreadCount,
   joinGroup,
   createEvent as createEventRequest,
+  deleteAttachment,
   deleteEvent as deleteEventRequest,
   listActivity,
   listEvents,
   listGroups,
   listMessages,
   listTasks,
+  fetchRegistrationConfig,
   loginUser,
   logoutUser,
   markMessagesRead as markMessagesReadRequest,
   previewInvitation,
   registerUser,
+  resendVerificationCode,
   revokeInvitation,
   sendMessage,
   updateEvent as updateEventRequest,
   updateTask as updateTaskRequest,
+  uploadAttachment,
+  verifyEmail,
 } from "./api.js";
 import {
   ACTIVE_GROUP_KEY,
@@ -42,6 +47,14 @@ import {
   initialScrollMessageId,
   isNearBottom,
 } from "./chatReadPolicy.js";
+import { createGenerationGate } from "./asyncScope.js";
+import { changedEventFields, changedTaskFields } from "./patchDiff.js";
+import {
+  clearPendingInvite,
+  peekPendingInvite,
+  postAuthHash,
+  rememberPendingInvite,
+} from "./sessionContinuity.js";
 
 /** Poll interval while Group Chat is open (simple HTTP refresh; expected delay up to this). */
 const CHAT_POLL_MS = 3000;
@@ -49,6 +62,17 @@ const CHAT_POLL_MS = 3000;
 const UNREAD_POLL_MS = CHAT_POLL_MS;
 /** Debounce viewport → read-cursor POSTs while scrolling. */
 const MARK_READ_DEBOUNCE_MS = 120;
+
+const tasksLoadGate = createGenerationGate();
+const messagesLoadGate = createGenerationGate();
+const eventsLoadGate = createGenerationGate();
+const activityLoadGate = createGenerationGate();
+const unreadLoadGate = createGenerationGate();
+const profileLoadGate = createGenerationGate();
+const groupSelectGate = createGenerationGate();
+/** A slow poll must finish (or fail) before the next tick starts another one. */
+let chatPollInFlight = false;
+let unreadPollInFlight = false;
 
 const main = document.querySelector("#main");
 const taskDialog = document.querySelector("#task-dialog");
@@ -78,6 +102,10 @@ let chatError = "";
 let chatSendError = "";
 let chatSending = false;
 let chatDraft = "";
+/** @type {File | null} */
+let chatPendingFile = null;
+/** @type {number | null} */
+let chatUploadProgress = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let chatPollTimer = null;
 /** @type {ReturnType<typeof setInterval> | null} */
@@ -118,6 +146,9 @@ let editingEventId = null;
 let draftSubtasks = [];
 
 let editingId = null;
+/** Task / meeting exactly as shown when its dialog opened (base for minimal PATCH bodies). */
+let editingTaskOriginal = null;
+let editingEventOriginal = null;
 let boardFilter = "all";
 const now = new Date();
 let calMonth = { year: now.getFullYear(), month: now.getMonth() };
@@ -157,7 +188,84 @@ function currentRoute() {
 }
 
 function isAuthRoute(page) {
-  return page === "login" || page === "register";
+  return page === "login" || page === "register" || page === "verify";
+}
+
+const PENDING_REG_KEY = "gf.pendingRegistration";
+let pendingRegistration = null;
+let registrationConfigCache = null;
+let turnstileWidgetId = null;
+let resendCooldownTimer = null;
+
+function loadPendingRegistration() {
+  if (pendingRegistration) return pendingRegistration;
+  try {
+    const raw = sessionStorage.getItem(PENDING_REG_KEY);
+    if (!raw) return null;
+    pendingRegistration = JSON.parse(raw);
+    return pendingRegistration;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingRegistration(pending) {
+  pendingRegistration = pending;
+  if (pending) sessionStorage.setItem(PENDING_REG_KEY, JSON.stringify(pending));
+  else sessionStorage.removeItem(PENDING_REG_KEY);
+}
+
+function clearResendCooldownTimer() {
+  if (resendCooldownTimer) {
+    clearInterval(resendCooldownTimer);
+    resendCooldownTimer = null;
+  }
+}
+
+function resendButtonState(pending) {
+  const availableAt = pending?.resendAvailableAt ? Date.parse(pending.resendAvailableAt) : 0;
+  const remainingMs = Math.max(0, availableAt - Date.now());
+  if (remainingMs <= 0) {
+    return { resendLabel: "Resend code", resendDisabled: false };
+  }
+  const seconds = Math.ceil(remainingMs / 1000);
+  return {
+    resendLabel: `Resend code (${seconds}s)`,
+    resendDisabled: true,
+  };
+}
+
+function mountTurnstile() {
+  const host = document.querySelector("#cf-turnstile");
+  if (!host || !window.turnstile) return;
+  if (turnstileWidgetId != null) {
+    try { window.turnstile.remove(turnstileWidgetId); } catch { /* ignore */ }
+    turnstileWidgetId = null;
+  }
+  const sitekey = host.dataset.sitekey;
+  if (!sitekey) return;
+  turnstileWidgetId = window.turnstile.render(host, {
+    sitekey,
+    action: "register",
+  });
+}
+
+function readTurnstileToken() {
+  if (window.turnstile && turnstileWidgetId != null) {
+    try {
+      return window.turnstile.getResponse(turnstileWidgetId) || "";
+    } catch {
+      return "";
+    }
+  }
+  const input = document.querySelector('[name="cf-turnstile-response"]');
+  return input?.value ?? "";
+}
+
+function resetTurnstile() {
+  if (window.turnstile && turnstileWidgetId != null) {
+    try { window.turnstile.reset(turnstileWidgetId); } catch { /* ignore */ }
+  }
 }
 
 function stopChatPolling() {
@@ -190,6 +298,13 @@ function clearGroupState() {
   stopChatPolling();
   stopUnreadPolling();
   stopChatReadObserver();
+  groupSelectGate.invalidate();
+  tasksLoadGate.invalidate();
+  messagesLoadGate.invalidate();
+  eventsLoadGate.invalidate();
+  activityLoadGate.invalidate();
+  unreadLoadGate.invalidate();
+  profileLoadGate.invalidate();
   activeGroup = null;
   groupMembers = [];
   state = null;
@@ -201,6 +316,8 @@ function clearGroupState() {
   chatSendError = "";
   chatSending = false;
   chatDraft = "";
+  chatPendingFile = null;
+  chatUploadProgress = null;
   chatForceScrollBottom = false;
   unreadCount = null;
   unreadLoading = false;
@@ -237,14 +354,20 @@ function applyWorkspaceState() {
   syncMembersIntoState();
 }
 
-async function loadTasks({ quiet = false } = {}) {
+async function loadTasks({ quiet = false, keepOnError = false } = {}) {
   if (!activeGroup || !state) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = tasksLoadGate.begin();
   if (!quiet) {
     tasksLoading = true;
     tasksError = "";
   }
-  const result = await listTasks(activeGroup.id);
+  const result = await listTasks(groupId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId || !state) {
+    return { ok: false, stale: true };
+  }
   tasksLoading = false;
+  if (!result.ok && keepOnError) return result;
   if (!result.ok) {
     tasksError = result.data.error ?? "Could not load tasks.";
     state.tasks = [];
@@ -256,17 +379,23 @@ async function loadTasks({ quiet = false } = {}) {
   return result;
 }
 
-async function loadActivity({ quiet = false } = {}) {
+async function loadActivity({ quiet = false, keepOnError = false } = {}) {
   if (!activeGroup || !state) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = activityLoadGate.begin();
   if (!quiet) {
     activityLoading = true;
     activityError = "";
   }
   const [feedResult, summaryResult] = await Promise.all([
-    listActivity(activeGroup.id, { limit: 50 }),
-    fetchActivitySummary(activeGroup.id),
+    listActivity(groupId, { limit: 50 }),
+    fetchActivitySummary(groupId),
   ]);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) {
+    return { ok: false, stale: true };
+  }
   if (!quiet) activityLoading = false;
+  if ((!feedResult.ok || !summaryResult.ok) && keepOnError) return { ok: false, feedResult, summaryResult };
   if (!feedResult.ok || !summaryResult.ok) {
     activityError = feedResult.data.error ?? summaryResult.data.error ?? "Could not load activity.";
     activityFeed = [];
@@ -289,10 +418,15 @@ async function loadMemberProfile(memberId) {
     loadedProfileId = null;
     return { ok: false };
   }
+  const groupId = activeGroup.id;
+  const scope = profileLoadGate.begin();
   profileLoading = true;
   profileError = "";
   memberProfile = null;
-  const result = await fetchMemberProfile(activeGroup.id, memberId);
+  const result = await fetchMemberProfile(groupId, memberId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) {
+    return { ok: false, stale: true };
+  }
   profileLoading = false;
   if (!result.ok) {
     profileError = result.data.error ?? "Could not load member profile.";
@@ -330,11 +464,16 @@ function chatIsVisible() {
 
 async function loadUnread({ quiet = false } = {}) {
   if (!activeGroup) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = unreadLoadGate.begin();
   if (!quiet) {
     unreadLoading = true;
     unreadError = "";
   }
-  const result = await fetchUnreadCount(activeGroup.id);
+  const result = await fetchUnreadCount(groupId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) {
+    return { ok: false, stale: true };
+  }
   if (!quiet) unreadLoading = false;
   if (!result.ok) {
     unreadError = result.data.error ?? "Could not load unread messages.";
@@ -363,7 +502,10 @@ async function markVisibleMessagesRead() {
     visibleMessageIds,
   );
   if (!upToMessageId || upToMessageId === lastReadMessageId) return { ok: false };
-  const result = await markMessagesReadRequest(activeGroup.id, upToMessageId);
+  const groupId = activeGroup.id;
+  const result = await markMessagesReadRequest(groupId, upToMessageId);
+  // The reply belongs to the group that was open when it was sent.
+  if (activeGroup?.id !== groupId) return { ok: false, stale: true };
   if (!result.ok) {
     unreadError = result.data.error ?? "Could not update read position.";
     updateChatBadge();
@@ -429,11 +571,16 @@ function updateChatBadge() {
 
 async function loadMessages({ quiet = false } = {}) {
   if (!activeGroup || !state) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = messagesLoadGate.begin();
   if (!quiet) {
     chatLoading = true;
     chatError = "";
   }
-  const result = await listMessages(activeGroup.id);
+  const result = await listMessages(groupId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId || !state) {
+    return { ok: false, stale: true };
+  }
   if (!quiet) chatLoading = false;
   if (!result.ok) {
     if (!quiet) {
@@ -468,7 +615,11 @@ function startChatPolling() {
       stopChatPolling();
       return;
     }
-    loadMessages({ quiet: true }).catch(() => {});
+    if (chatPollInFlight) return;
+    chatPollInFlight = true;
+    loadMessages({ quiet: true })
+      .catch(() => {})
+      .finally(() => { chatPollInFlight = false; });
   }, CHAT_POLL_MS);
 }
 
@@ -482,18 +633,28 @@ function startUnreadPolling() {
     }
     // Chat view refreshes unread via mark-after-display; still poll when not in chat.
     if (currentRoute().page === "chat" && document.visibilityState === "visible") return;
-    loadUnread({ quiet: true }).catch(() => {});
+    if (unreadPollInFlight) return;
+    unreadPollInFlight = true;
+    loadUnread({ quiet: true })
+      .catch(() => {})
+      .finally(() => { unreadPollInFlight = false; });
   }, UNREAD_POLL_MS);
 }
 
-async function loadEvents({ quiet = false } = {}) {
+async function loadEvents({ quiet = false, keepOnError = false } = {}) {
   if (!activeGroup || !state) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = eventsLoadGate.begin();
   if (!quiet) {
     eventsLoading = true;
     eventsError = "";
   }
-  const result = await listEvents(activeGroup.id);
+  const result = await listEvents(groupId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId || !state) {
+    return { ok: false, stale: true };
+  }
   eventsLoading = false;
+  if (!result.ok && keepOnError) return result;
   if (!result.ok) {
     eventsError = result.data.error ?? "Could not load meetings.";
     state.events = [];
@@ -506,6 +667,64 @@ async function loadEvents({ quiet = false } = {}) {
 
 async function loadCalendarData() {
   await Promise.all([loadTasks({ quiet: true }), loadEvents()]);
+}
+
+/** When the open group's shared data was last fetched in full. */
+let groupDataLoadedAt = 0;
+
+/** Refresh the member list in place; a failed refresh keeps the current list. */
+async function refreshMembers() {
+  if (!activeGroup) return;
+  const groupId = activeGroup.id;
+  const result = await fetchGroupMembers(groupId);
+  if (activeGroup?.id !== groupId || !result.ok) return;
+  groupMembers = result.data.members ?? [];
+  membersError = "";
+  syncMembersIntoState();
+}
+
+function sharedDataSignature() {
+  return JSON.stringify([
+    state?.tasks ?? [],
+    state?.events ?? [],
+    activityFeed[0]?.id ?? null,
+    activityFeed.length,
+    groupMembers.map((m) => m.id),
+    unreadCount,
+    tasksError,
+    eventsError,
+    activityError,
+  ]);
+}
+
+/**
+ * Tasks, meetings, members, and activity are shared: teammates change them
+ * while this tab is open. Opening a page re-reads what that page shows, so the
+ * view (and any edit dialog opened from it) starts from current data rather
+ * than from whatever was loaded when the group was first opened.
+ */
+async function refreshRouteData(page) {
+  if (!activeGroup || !state || !sessionUser) return;
+  if (Date.now() - groupDataLoadedAt < 2000) return;
+  // A failed background refresh leaves the current view alone.
+  const background = { quiet: true, keepOnError: true };
+  const loaders = {
+    dashboard: () => [loadTasks(background), loadActivity(background), loadUnread({ quiet: true })],
+    tasks: () => [loadTasks(background)],
+    calendar: () => [loadTasks(background), loadEvents(background)],
+    progress: () => [loadTasks(background), loadActivity(background)],
+    members: () => [],
+  };
+  const load = loaders[page];
+  if (!load) return;
+  const groupId = activeGroup.id;
+  const before = sharedDataSignature();
+  await Promise.all([...load(), refreshMembers()]);
+  if (activeGroup?.id !== groupId || currentRoute().page !== page) return;
+  if (sharedDataSignature() === before) return;
+  // Never repaint underneath an open edit dialog.
+  if (taskDialog.open || eventDialog.open) return;
+  renderApp({ focus: false });
 }
 
 function setChromeForAuth(user) {
@@ -556,7 +775,12 @@ async function refreshGroups() {
 }
 
 async function selectGroup(groupId, { navigate = true } = {}) {
+  // Only the most recent selection may apply; an older one (or one from before
+  // sign-out) resolves as stale and leaves the current workspace untouched.
+  const scope = groupSelectGate.begin();
+  const stale = { ok: false, stale: true, status: 0, data: {} };
   const detail = await fetchGroup(groupId);
+  if (!scope.isCurrent()) return stale;
   if (!detail.ok) {
     sessionStorage.removeItem(ACTIVE_GROUP_KEY);
     activeGroup = null;
@@ -567,6 +791,12 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   stopChatPolling();
   stopUnreadPolling();
   stopChatReadObserver();
+  tasksLoadGate.invalidate();
+  messagesLoadGate.invalidate();
+  eventsLoadGate.invalidate();
+  activityLoadGate.invalidate();
+  unreadLoadGate.invalidate();
+  profileLoadGate.invalidate();
   activeGroup = detail.data.group;
   sessionStorage.setItem(ACTIVE_GROUP_KEY, activeGroup.id);
   latestInvite = null;
@@ -574,6 +804,8 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   tasksError = "";
   chatError = "";
   chatDraft = "";
+  chatPendingFile = null;
+  chatUploadProgress = null;
   chatForceScrollBottom = false;
   unreadCount = null;
   unreadError = "";
@@ -593,7 +825,8 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   applyWorkspaceState();
   updateChatBadge();
   membersLoading = true;
-  const membersResult = await fetchGroupMembers(activeGroup.id);
+  const membersResult = await fetchGroupMembers(groupId);
+  if (!scope.isCurrent()) return stale;
   membersLoading = false;
   if (!membersResult.ok) {
     membersError = membersResult.data.error ?? "Could not load members.";
@@ -611,6 +844,8 @@ async function selectGroup(groupId, { navigate = true } = {}) {
     loadActivity(),
     loadUnread(),
   ]);
+  if (!scope.isCurrent()) return stale;
+  groupDataLoadedAt = Date.now();
   startUnreadPolling();
   if (navigate) {
     location.hash = "#/dashboard";
@@ -622,14 +857,72 @@ async function restoreActiveGroup() {
   const saved = sessionStorage.getItem(ACTIVE_GROUP_KEY);
   if (!saved) return;
   const result = await selectGroup(saved, { navigate: false });
-  if (!result.ok) clearGroupState();
+  if (!result.ok && !result.stale) clearGroupState();
+}
+
+async function ensureRegistrationConfig() {
+  if (registrationConfigCache) return registrationConfigCache;
+  const result = await fetchRegistrationConfig();
+  if (result.ok) registrationConfigCache = result.data;
+  else {
+    registrationConfigCache = {
+      registrationReady: false,
+      turnstileConfigured: false,
+      emailConfigured: false,
+      turnstileSiteKey: null,
+      emailError: result.data.error ?? "Could not load registration configuration.",
+    };
+  }
+  return registrationConfigCache;
 }
 
 function renderAuth(mode, extras = {}) {
-  main.innerHTML = authView(mode, extras);
-  document.title = `${mode === "register" ? "Register" : "Sign in"} · GroupFlow`;
+  clearResendCooldownTimer();
+  const pending = extras.pending ?? loadPendingRegistration();
+  const resendState = mode === "verify" ? resendButtonState(pending) : {};
+  main.innerHTML = authView(mode, {
+    ...extras,
+    pending,
+    registrationConfig: extras.registrationConfig ?? registrationConfigCache,
+    ...resendState,
+  });
+  const titles = { register: "Register", verify: "Verify email", login: "Sign in" };
+  document.title = `${titles[mode] ?? "Sign in"} · GroupFlow`;
   main.focus({ preventScroll: true });
-  document.querySelector("#auth-form")?.elements?.[mode === "register" ? "name" : "email"]?.focus();
+
+  if (mode === "register") {
+    // Explicit Turnstile render after the API script may already be loaded.
+    if (window.turnstile) mountTurnstile();
+    else {
+      const started = Date.now();
+      const wait = setInterval(() => {
+        if (window.turnstile) {
+          clearInterval(wait);
+          mountTurnstile();
+        } else if (Date.now() - started > 8000) {
+          clearInterval(wait);
+        }
+      }, 100);
+    }
+    document.querySelector("#auth-form")?.elements?.name?.focus();
+  } else if (mode === "verify") {
+    document.querySelector("#auth-form")?.elements?.code?.focus();
+    if (resendState.resendDisabled) {
+      resendCooldownTimer = setInterval(() => {
+        const btn = document.querySelector("#resend-code-btn");
+        if (!btn) {
+          clearResendCooldownTimer();
+          return;
+        }
+        const next = resendButtonState(loadPendingRegistration());
+        btn.textContent = next.resendLabel;
+        btn.disabled = next.resendDisabled;
+        if (!next.resendDisabled) clearResendCooldownTimer();
+      }, 1000);
+    }
+  } else {
+    document.querySelector("#auth-form")?.elements?.email?.focus();
+  }
 }
 
 async function renderGroupsHome({ error = "" } = {}) {
@@ -721,6 +1014,9 @@ function renderApp({ focus = false } = {}) {
       sending: chatSending,
       draft: chatDraft,
       sessionUserId: sessionUser?.id ?? "",
+      groupId: activeGroup?.id ?? "",
+      pendingFileName: chatPendingFile?.name ?? "",
+      uploadProgress: chatUploadProgress,
     }),
     progress: () => progressView(state, {
       summary: activitySummary,
@@ -793,9 +1089,32 @@ async function render({ focus = false } = {}) {
   const { page, param } = currentRoute();
 
   if (!sessionUser) {
-    const mode = page === "register" ? "register" : "login";
+    // Preserve invitation deep-links across login / register / verify.
+    if (page === "join" && param) {
+      rememberPendingInvite(sessionStorage, param);
+    }
     if (!isAuthRoute(page)) history.replaceState(null, "", "#/login");
-    renderAuth(mode);
+    const route = currentRoute();
+    if (route.page === "verify") {
+      const pending = loadPendingRegistration();
+      if (!pending?.email) {
+        history.replaceState(null, "", "#/register");
+        const cfg = await ensureRegistrationConfig();
+        renderAuth("register", { registrationConfig: cfg });
+        return;
+      }
+      renderAuth("verify", {
+        values: { email: pending.email },
+        pending,
+      });
+      return;
+    }
+    if (route.page === "register") {
+      const cfg = await ensureRegistrationConfig();
+      renderAuth("register", { registrationConfig: cfg });
+      return;
+    }
+    renderAuth("login");
     return;
   }
 
@@ -867,40 +1186,157 @@ async function render({ focus = false } = {}) {
   renderApp({ focus });
 }
 
+async function finishSignedIn(user, toastMessage) {
+  savePendingRegistration(null);
+  setChromeForAuth(user);
+  clearGroupState();
+  await refreshGroups();
+  await restoreActiveGroup();
+  showToast(toastMessage);
+  // The join route now carries the code, so the stored copy is consumed here.
+  // Leaving it would bounce every later sign-in in this tab back to an invite
+  // that may already be used, expired, or revoked.
+  const pendingInvite = peekPendingInvite(sessionStorage);
+  clearPendingInvite(sessionStorage);
+  location.hash = postAuthHash({
+    pendingInviteCode: pendingInvite,
+    hasActiveGroup: Boolean(activeGroup),
+  });
+  await render({ focus: true });
+}
+
 async function handleAuthSubmit(form) {
   const mode = form.dataset.mode;
   const values = Object.fromEntries(new FormData(form));
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   try {
-    const result = mode === "register"
-      ? await registerUser({ name: values.name, email: values.email, password: values.password })
-      : await loginUser({ email: values.email, password: values.password });
-
-    if (!result.ok) {
-      renderAuth(mode, {
-        error: result.data.error ?? "Something went wrong. Try again.",
-        fields: result.data.fields ?? {},
-        values: { name: values.name, email: values.email },
-      });
+    if (mode === "verify") {
+      const result = await verifyEmail({ email: values.email, code: values.code });
+      if (!result.ok) {
+        renderAuth("verify", {
+          error: result.data.error ?? "Something went wrong. Try again.",
+          fields: result.data.fields ?? {},
+          values: { email: values.email, code: values.code },
+          pending: loadPendingRegistration(),
+        });
+        return;
+      }
+      await finishSignedIn(result.data.user, "Email verified — account created");
       return;
     }
 
-    setChromeForAuth(result.data.user);
-    clearGroupState();
-    await refreshGroups();
-    await restoreActiveGroup();
-    showToast(mode === "register" ? "Account created" : "Signed in");
-    location.hash = activeGroup ? "#/dashboard" : "#/groups";
-    await render({ focus: true });
+    if (mode === "register") {
+      const turnstileToken = readTurnstileToken();
+      const result = await registerUser({
+        name: values.name,
+        email: values.email,
+        password: values.password,
+        turnstileToken,
+      });
+      if (!result.ok) {
+        resetTurnstile();
+        const cfg = await ensureRegistrationConfig();
+        renderAuth("register", {
+          error: result.data.error ?? "Something went wrong. Try again.",
+          fields: result.data.fields ?? {},
+          values: { name: values.name, email: values.email },
+          registrationConfig: cfg,
+        });
+        return;
+      }
+      savePendingRegistration({
+        email: result.data.email,
+        emailMasked: result.data.emailMasked,
+        resendAvailableAt: result.data.resendAvailableAt,
+        expiresAt: result.data.expiresAt,
+        ...(result.data.devCode ? { devCode: result.data.devCode } : {}),
+      });
+      showToast("Verification code sent");
+      location.hash = "#/verify";
+      await render({ focus: true });
+      return;
+    }
+
+    const result = await loginUser({ email: values.email, password: values.password });
+    if (!result.ok) {
+      renderAuth("login", {
+        error: result.data.error ?? "Something went wrong. Try again.",
+        fields: result.data.fields ?? {},
+        values: { email: values.email },
+      });
+      return;
+    }
+    await finishSignedIn(result.data.user, "Signed in");
   } catch {
-    renderAuth(mode, {
-      error: "Could not reach the server. Is GroupFlow running?",
-      values: { name: values.name, email: values.email },
-    });
+    if (mode === "verify") {
+      renderAuth("verify", {
+        error: "Could not reach the server. Is GroupFlow running?",
+        values: { email: values.email, code: values.code },
+        pending: loadPendingRegistration(),
+      });
+    } else if (mode === "register") {
+      const cfg = registrationConfigCache ?? await ensureRegistrationConfig().catch(() => null);
+      renderAuth("register", {
+        error: "Could not reach the server. Is GroupFlow running?",
+        values: { name: values.name, email: values.email },
+        registrationConfig: cfg,
+      });
+    } else {
+      renderAuth("login", {
+        error: "Could not reach the server. Is GroupFlow running?",
+        values: { email: values.email },
+      });
+    }
   } finally {
     const liveSubmit = document.querySelector("#auth-form [type='submit']");
     if (liveSubmit) liveSubmit.disabled = false;
+  }
+}
+
+async function handleResendCode() {
+  const pending = loadPendingRegistration();
+  if (!pending?.email) {
+    location.hash = "#/register";
+    await render({ focus: true });
+    return;
+  }
+  const btn = document.querySelector("#resend-code-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const result = await resendVerificationCode({ email: pending.email });
+    if (!result.ok) {
+      renderAuth("verify", {
+        error: result.data.error ?? "Could not resend the code.",
+        fields: result.data.fields ?? {},
+        values: { email: pending.email },
+        pending: {
+          ...pending,
+          ...(result.data.resendAvailableAt
+            ? { resendAvailableAt: result.data.resendAvailableAt }
+            : {}),
+        },
+      });
+      return;
+    }
+    savePendingRegistration({
+      email: result.data.email,
+      emailMasked: result.data.emailMasked,
+      resendAvailableAt: result.data.resendAvailableAt,
+      expiresAt: result.data.expiresAt,
+      ...(result.data.devCode ? { devCode: result.data.devCode } : {}),
+    });
+    showToast("New verification code sent");
+    renderAuth("verify", {
+      values: { email: result.data.email },
+      pending: loadPendingRegistration(),
+    });
+  } catch {
+    renderAuth("verify", {
+      error: "Could not reach the server. Is GroupFlow running?",
+      values: { email: pending.email },
+      pending,
+    });
   }
 }
 
@@ -944,6 +1380,7 @@ async function handleJoinGroup(form) {
       });
       return;
     }
+    clearPendingInvite(sessionStorage);
     await selectGroup(result.data.group.id);
     showToast(`Joined ${result.data.group.name}`);
     await render({ focus: true });
@@ -1001,6 +1438,9 @@ function openTaskDialog(id = null) {
   }
   editingId = id;
   const task = state.tasks.find((t) => t.id === id);
+  editingTaskOriginal = task
+    ? { ...task, subtasks: (task.subtasks ?? []).map((s) => ({ ...s })) }
+    : null;
   clearErrors(taskForm);
   taskForm.reset();
   fillAssignees(task ? task.assignee : sessionUser?.id);
@@ -1039,7 +1479,6 @@ taskForm.addEventListener("submit", async (event) => {
   }
   fields.assignee = fields.assignee || null;
   const submit = taskForm.querySelector('[type="submit"]');
-  submit.disabled = true;
   const payload = {
     title: fields.title,
     description: fields.description,
@@ -1049,9 +1488,18 @@ taskForm.addEventListener("submit", async (event) => {
     priority: fields.priority,
     subtasks: fields.subtasks,
   };
+  // Edits send only what changed in this dialog, so a teammate's newer change to
+  // another field (for example a status move) is not reverted by this save.
+  const body = editingId ? changedTaskFields(editingTaskOriginal, payload) : payload;
+  if (editingId && !Object.keys(body).length) {
+    taskDialog.close();
+    showToast("No changes to save");
+    return;
+  }
+  submit.disabled = true;
   try {
     const result = editingId
-      ? await updateTaskRequest(activeGroup.id, editingId, payload)
+      ? await updateTaskRequest(activeGroup.id, editingId, body)
       : await createTaskRequest(activeGroup.id, payload);
     if (!result.ok) {
       const formError = document.querySelector("#task-form-error");
@@ -1065,8 +1513,10 @@ taskForm.addEventListener("submit", async (event) => {
     }
     const saved = result.data.task;
     if (editingId) {
+      tasksLoadGate.invalidate();
       state.tasks = state.tasks.map((t) => (t.id === saved.id ? saved : t));
     } else {
+      tasksLoadGate.invalidate();
       state.tasks = [...state.tasks, saved];
     }
     taskDialog.close();
@@ -1090,6 +1540,7 @@ document.querySelector("#delete-task").addEventListener("click", async () => {
     showToast(result.data.error ?? "Could not delete task");
     return;
   }
+  tasksLoadGate.invalidate();
   state.tasks = state.tasks.filter((t) => t.id !== editingId);
   taskDialog.close();
   showToast("Task deleted");
@@ -1101,7 +1552,8 @@ document.querySelector("#add-subtask").addEventListener("click", () => {
   draftSubtasks = readSubtasksFromEditor();
   draftSubtasks.push({ title: "", done: false });
   renderSubtaskEditor();
-  document.querySelector("#subtask-list [data-sub-title]:last-of-type")?.focus();
+  // Focus the row that was just added (":last-of-type" matched every row's input).
+  document.querySelector("#subtask-list .subtask-row:last-child [data-sub-title]")?.focus();
 });
 
 document.querySelector("#subtask-list").addEventListener("click", (event) => {
@@ -1126,6 +1578,7 @@ function openEventDialog(id = null) {
   }
   editingEventId = id;
   const existing = state?.events.find((e) => e.id === id);
+  editingEventOriginal = existing ? { ...existing } : null;
   clearEventFormErrors();
   eventForm.reset();
   document.querySelector("#event-dialog-title").textContent = existing ? "Edit meeting" : "Add meeting";
@@ -1152,10 +1605,17 @@ eventForm.addEventListener("submit", async (event) => {
     description: fields.description,
   };
   const submit = eventForm.querySelector('[type="submit"]');
+  // Same policy as tasks: an edit sends only the fields changed in this dialog.
+  const body = editingEventId ? changedEventFields(editingEventOriginal, payload) : payload;
+  if (editingEventId && !Object.keys(body).length) {
+    eventDialog.close();
+    showToast("No changes to save");
+    return;
+  }
   submit.disabled = true;
   try {
     const result = editingEventId
-      ? await updateEventRequest(activeGroup.id, editingEventId, payload)
+      ? await updateEventRequest(activeGroup.id, editingEventId, body)
       : await createEventRequest(activeGroup.id, payload);
     if (!result.ok) {
       const formError = document.querySelector("#event-form-error");
@@ -1169,8 +1629,10 @@ eventForm.addEventListener("submit", async (event) => {
     }
     const saved = result.data.event;
     if (editingEventId) {
+      eventsLoadGate.invalidate();
       state.events = state.events.map((e) => (e.id === saved.id ? saved : e));
     } else {
+      eventsLoadGate.invalidate();
       state.events = [...state.events, saved];
     }
     selectedDate = saved.date;
@@ -1195,6 +1657,7 @@ document.querySelector("#delete-event").addEventListener("click", async () => {
     showToast(result.data.error ?? "Could not delete meeting");
     return;
   }
+  eventsLoadGate.invalidate();
   state.events = state.events.filter((e) => e.id !== editingEventId);
   eventDialog.close();
   showToast("Meeting deleted");
@@ -1207,12 +1670,19 @@ document.querySelectorAll("[data-close]").forEach((button) => {
 });
 
 main.addEventListener("click", async (event) => {
+  if (event.target.id === "resend-code-btn") {
+    event.preventDefault();
+    await handleResendCode();
+    return;
+  }
+
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const { action, id } = target.dataset;
 
   if (action === "select-group" && id) {
     const result = await selectGroup(id);
+    if (result.stale) return;
     if (!result.ok) {
       showToast(result.data.error ?? "Could not open group");
       await renderGroupsHome({ error: result.data.error });
@@ -1273,6 +1743,27 @@ main.addEventListener("click", async (event) => {
     return;
   }
 
+  if (action === "clear-attachment") {
+    chatPendingFile = null;
+    chatUploadProgress = null;
+    chatSendError = "";
+    renderApp();
+    return;
+  }
+
+  if (action === "delete-attachment" && id && activeGroup) {
+    if (!confirm("Delete this attachment? Group members will no longer be able to download it.")) return;
+    const result = await deleteAttachment(activeGroup.id, id);
+    if (!result.ok) {
+      showToast(result.data.error ?? "Could not delete attachment");
+      return;
+    }
+    showToast("Attachment deleted");
+    await loadMessages({ quiet: true });
+    renderApp();
+    return;
+  }
+
   if (action === "reload-calendar") {
     await loadCalendarData();
     render({ focus: true });
@@ -1293,6 +1784,7 @@ main.addEventListener("click", async (event) => {
       render();
       return;
     }
+    tasksLoadGate.invalidate();
     state.tasks = state.tasks.map((t) => (t.id === id ? result.data.task : t));
     showToast("Task moved");
     await loadActivity({ quiet: true });
@@ -1327,6 +1819,7 @@ main.addEventListener("click", async (event) => {
       render();
       return;
     }
+    eventsLoadGate.invalidate();
     state.events = state.events.filter((e) => e.id !== id);
     showToast("Meeting deleted");
     await loadActivity({ quiet: true });
@@ -1339,6 +1832,14 @@ main.addEventListener("change", (event) => {
     boardFilter = event.target.value;
     render();
     main.querySelector("#board-filter")?.focus();
+  }
+  if (event.target.id === "chat-file-input") {
+    const file = event.target.files?.[0] ?? null;
+    chatPendingFile = file;
+    chatUploadProgress = null;
+    chatSendError = "";
+    event.target.value = "";
+    renderApp();
   }
 });
 
@@ -1363,31 +1864,66 @@ main.addEventListener("submit", async (event) => {
   const input = event.target.elements.text;
   const text = String(input?.value ?? "");
   chatDraft = text;
-  if (!text.trim()) {
+  if (!text.trim() && !chatPendingFile) {
     chatSendError = "Message cannot be blank.";
     renderApp();
     return;
   }
   chatSending = true;
   chatSendError = "";
+  chatUploadProgress = chatPendingFile ? 0 : null;
   renderApp();
+  // A send belongs to the group it started in, even if another group is opened
+  // before the server answers.
+  const groupId = activeGroup.id;
+  const leftGroup = () => activeGroup?.id !== groupId || !state;
   try {
-    const result = await sendMessage(activeGroup.id, text);
+    let attachmentId = null;
+    if (chatPendingFile) {
+      const uploaded = await uploadAttachment(groupId, chatPendingFile, {
+        onProgress: (pct) => {
+          chatUploadProgress = pct;
+          const label = document.querySelector(".attachment-pending span");
+          if (label && chatPendingFile) {
+            label.textContent = `Attached: ${chatPendingFile.name} (${pct}%)`;
+          }
+        },
+      });
+      if (leftGroup()) return;
+      if (!uploaded.ok) {
+        chatSendError = uploaded.data.fields?.file
+          ?? uploaded.data.error
+          ?? "Could not upload attachment.";
+        showToast(chatSendError);
+        return;
+      }
+      attachmentId = uploaded.data.attachment?.id ?? null;
+      chatUploadProgress = 100;
+    }
+
+    const result = await sendMessage(groupId, { text, attachmentId });
+    if (leftGroup()) return;
     if (!result.ok) {
       chatDraft = text;
-      chatSendError = result.data.fields?.text ?? result.data.error ?? "Could not send message.";
+      chatSendError = result.data.fields?.text
+        ?? result.data.fields?.attachmentId
+        ?? result.data.error
+        ?? "Could not send message.";
       showToast(result.data.error ?? "Message not sent");
       return;
     }
     chatDraft = "";
+    chatPendingFile = null;
+    chatUploadProgress = null;
     chatSendError = "";
     applyMessagesFromServer([...(state.messages ?? []), result.data.message]);
-    showToast("Message sent");
+    showToast(attachmentId ? "File shared" : "Message sent");
     await loadActivity({ quiet: true });
     chatForceScrollBottom = true;
   } catch {
+    if (leftGroup()) return;
     chatDraft = text;
-    chatSendError = "Could not reach the server. Your text was kept.";
+    chatSendError = "Could not reach the server. Your draft was kept.";
     showToast("Could not reach the server. Message not sent.");
   } finally {
     chatSending = false;
@@ -1425,6 +1961,7 @@ main.addEventListener("drop", async (event) => {
     showToast(result.data.error ?? "Could not update status");
     await loadTasks({ quiet: true });
   } else {
+    tasksLoadGate.invalidate();
     state.tasks = state.tasks.map((t) => (t.id === id ? result.data.task : t));
     showToast("Task moved");
     await loadActivity({ quiet: true });
@@ -1445,13 +1982,20 @@ groupNameEl.addEventListener("keydown", (event) => {
 logoutButton.addEventListener("click", async () => {
   logoutButton.disabled = true;
   try {
-    await logoutUser();
-  } finally {
-    logoutButton.disabled = false;
+    const result = await logoutUser();
+    if (!result.ok) {
+      showToast(result.data?.error ?? "Could not sign out. Try again.");
+      return;
+    }
+    // Only clear the local session after the server confirms logout.
     setChromeForAuth(null);
     showToast("Signed out");
     location.hash = "#/login";
     await render({ focus: true });
+  } catch {
+    showToast("Could not reach the server to sign out. Try again.");
+  } finally {
+    logoutButton.disabled = false;
   }
 });
 
@@ -1481,7 +2025,10 @@ async function boot() {
     document.body.classList.remove("auth-loading");
   }
 
-  window.addEventListener("hashchange", () => { render({ focus: true }); });
+  window.addEventListener("hashchange", () => {
+    render({ focus: true });
+    refreshRouteData(currentRoute().page).catch(() => {});
+  });
   if (!location.hash) {
     history.replaceState(null, "", sessionUser ? (activeGroup ? "#/dashboard" : "#/groups") : "#/login");
   }

@@ -49,6 +49,21 @@ function isSameOrBeforeCursor(message, cursor) {
   return !isAfterCursor(message, cursor);
 }
 
+/** Mongo filter: existing cursor is strictly behind this message (createdAt, _id). */
+function cursorBehindMessageFilter(groupId, userId, message) {
+  return {
+    groupId,
+    userId,
+    $or: [
+      { lastReadAt: { $lt: message.createdAt } },
+      {
+        lastReadAt: message.createdAt,
+        lastReadMessageId: { $lt: message._id },
+      },
+    ],
+  };
+}
+
 export async function getReadPosition(db, groupId, userId) {
   return db.collection("chat_read_positions").findOne({ groupId, userId });
 }
@@ -77,6 +92,8 @@ export async function countUnreadMessages(db, groupIdRaw, userId) {
  * Advance read position to upToMessageId if that message is in the group and
  * strictly after the stored cursor. Never moves the cursor backward.
  * Does not mark messages beyond upToMessageId.
+ *
+ * Advancement is atomic so concurrent older requests cannot overwrite a newer cursor.
  */
 export async function markMessagesRead(db, groupIdRaw, userId, upToMessageIdRaw) {
   const { group } = await requireMembership(db, groupIdRaw, userId);
@@ -97,20 +114,39 @@ export async function markMessagesRead(db, groupIdRaw, userId, upToMessageIdRaw)
   }
 
   const now = new Date();
-  await db.collection("chat_read_positions").updateOne(
-    { groupId: group._id, userId },
-    {
-      $set: {
-        groupId: group._id,
-        userId,
-        lastReadMessageId: message._id,
-        lastReadAt: message.createdAt,
-        updatedAt: now,
-      },
-      $setOnInsert: { createdAt: now },
-    },
-    { upsert: true },
+  const cursorFields = {
+    lastReadMessageId: message._id,
+    lastReadAt: message.createdAt,
+    updatedAt: now,
+  };
+  const positions = db.collection("chat_read_positions");
+
+  // Atomic advance when a row already exists and is behind this message.
+  const advanced = await positions.updateOne(
+    cursorBehindMessageFilter(group._id, userId, message),
+    { $set: cursorFields },
   );
+
+  if (advanced.matchedCount === 0) {
+    // Insert only if missing. Never overwrite a newer cursor via upsert $set.
+    await positions.updateOne(
+      { groupId: group._id, userId },
+      {
+        $setOnInsert: {
+          groupId: group._id,
+          userId,
+          ...cursorFields,
+          createdAt: now,
+        },
+      },
+      { upsert: true },
+    );
+    // Another writer may have inserted an older cursor between checks — advance if behind.
+    await positions.updateOne(
+      cursorBehindMessageFilter(group._id, userId, message),
+      { $set: cursorFields },
+    );
+  }
 
   return countUnreadMessages(db, groupIdRaw, userId);
 }

@@ -2,12 +2,14 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { config } from "./config.js";
 import { checkDbHealth } from "./db.js";
 import { createAuthRouter } from "./auth/routes.js";
 import { createActivityRouter } from "./activity/routes.js";
 import { createGroupsRouter } from "./groups/routes.js";
 import { createTasksRouter } from "./tasks/routes.js";
 import { createMessagesRouter } from "./messages/routes.js";
+import { createAttachmentRouter } from "./messages/attachmentRoutes.js";
 import { createEventsRouter } from "./events/routes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +17,12 @@ const rootDir = path.resolve(__dirname, "..");
 
 export function createApp() {
   const app = express();
+
+  // Where req.ip comes from. Off (the default): the connection's own address,
+  // so a client cannot choose it. With TRUST_PROXY_HOPS set, Express takes the
+  // address that many proxies back, counting from the right of
+  // X-Forwarded-For; anything a client put on the left is ignored.
+  app.set("trust proxy", config.trustProxyHops > 0 ? config.trustProxyHops : false);
 
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
@@ -24,8 +32,10 @@ export function createApp() {
    * - 200: Express is up (database may still be unavailable → status "degraded")
    * - database "connected" only after connect + required index setup succeed
    * - databaseRetrying true only while a prepare attempt is in flight or a backoff timer is scheduled
+   * - clientAddress: the caller's own address as this server sees it. Rate limits
+   *   are keyed on it, so this is how to check TRUST_PROXY_HOPS on a real host.
    */
-  app.get("/api/health", async (_req, res) => {
+  app.get("/api/health", async (req, res) => {
     const db = await checkDbHealth();
     const payload = {
       status: db.ready ? "ok" : "degraded",
@@ -34,6 +44,7 @@ export function createApp() {
       databaseReady: db.ready,
       databaseRetrying: Boolean(db.retrying),
       ...(db.ready ? {} : { databaseError: db.error }),
+      clientAddress: req.ip ?? null,
       timestamp: new Date().toISOString(),
     };
     res.status(200).json(payload);
@@ -50,6 +61,7 @@ export function createApp() {
   app.use("/api/auth", createAuthRouter());
   app.use("/api/groups/:groupId/tasks", createTasksRouter());
   app.use("/api/groups/:groupId/messages", createMessagesRouter());
+  app.use("/api/groups/:groupId/attachments", createAttachmentRouter());
   app.use("/api/groups/:groupId/events", createEventsRouter());
   app.use("/api/groups/:groupId/activity", createActivityRouter());
   app.use("/api/groups", createGroupsRouter());

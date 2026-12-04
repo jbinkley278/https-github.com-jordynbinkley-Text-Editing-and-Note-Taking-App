@@ -81,13 +81,24 @@ export async function updateEvent(db, groupIdRaw, eventIdRaw, user, fields) {
     error.status = 404;
     throw error;
   }
-  const updated = {
-    ...existing,
-    ...fields,
-    updatedBy: user._id,
-    updatedAt: new Date(),
-  };
-  await db.collection("events").replaceOne({ _id: eventId, groupId: group._id }, updated);
+  // Atomic field $set so concurrent patches to unrelated fields do not clobber each other.
+  const result = await db.collection("events").findOneAndUpdate(
+    { _id: eventId, groupId: group._id },
+    {
+      $set: {
+        ...fields,
+        updatedBy: user._id,
+        updatedAt: new Date(),
+      },
+    },
+    { returnDocument: "after" },
+  );
+  const updated = result?.value ?? result;
+  if (!updated?._id) {
+    const error = new Error("Event not found.");
+    error.status = 404;
+    throw error;
+  }
   const changed = ["title", "date", "startTime", "timeZone", "description"].some(
     (key) => key in fields && JSON.stringify(updated[key]) !== JSON.stringify(existing[key]),
   );
