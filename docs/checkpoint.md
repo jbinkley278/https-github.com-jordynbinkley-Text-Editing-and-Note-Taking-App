@@ -1,7 +1,7 @@
 # Checkpoint — GroupFlow completion pass
 
 **Date:** 2026-12-03 · **Branch:** `sandesh-pariyar` · **Base:** `bc2f727` (equal to `origin/sandesh-pariyar`)
-**Working tree:** all changes below are uncommitted. Nothing was committed, pushed, merged, or deployed.
+**Committed:** the changes below are in local commit `22afc36` on `sandesh-pariyar`. Not pushed, merged, or deployed.
 
 ## State
 
@@ -10,7 +10,7 @@
 - Two-account browser walkthrough done locally. See `acceptance-results.md`.
 - Deployment is blocked. See `deploy-prep.md`.
 
-## Changes in the working tree
+## Changes in this pass
 
 Earlier in this pass (already present, reviewed and kept):
 
@@ -65,4 +65,4 @@ Added after review and browser testing:
 
 ## Next action
 
-Review the diff. If it is acceptable, authorize a commit on `sandesh-pariyar` (draft message is in the handoff reply). Deployment waits on the items in `deploy-prep.md`.
+Push `sandesh-pariyar` and open a pull request when the team is ready; neither has been done. Deployment waits on the items in `deploy-prep.md`.
