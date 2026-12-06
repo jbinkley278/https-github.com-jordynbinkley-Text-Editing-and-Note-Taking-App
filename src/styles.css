@@ -265,3 +265,11 @@ dialog [aria-invalid="true"] { border-color: var(--red); }
   .toast { transition: opacity .2s ease, transform .2s ease; }
   button, a { transition: background .15s ease, border-color .15s ease; }
 }
+
+/* Public "Home" link in the top bar (styled in landing.css). Give it a usable
+   target height, and keep "Log out" on one line on the narrowest phones. */
+.topbar .public-home-link { display: inline-flex; align-items: center; min-height: 24px; }
+@media (max-width: 360px) {
+  .topbar { gap: 6px; padding-left: 12px; padding-right: 12px; }
+  .logout-btn { white-space: nowrap; }
+}

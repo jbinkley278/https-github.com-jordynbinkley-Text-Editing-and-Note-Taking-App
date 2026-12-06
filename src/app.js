@@ -39,7 +39,10 @@ import {
 import {
   authView, boardView, calendarView, chatView, createGroupView, dashboardView, groupMembersView,
   groupsHomeView, initials, inviteView, joinGroupView, notFoundView, progressView,
+  serverProblemView,
 } from "./views.js";
+import { isServerProblem, SERVER_UNAVAILABLE_MESSAGE } from "./apiResponse.js";
+import { isLandingRoute } from "./landing.js";
 import { populateAssigneeSelect } from "./assigneeSelect.js";
 import {
   chatObserverRoot,
@@ -75,6 +78,7 @@ let chatPollInFlight = false;
 let unreadPollInFlight = false;
 
 const main = document.querySelector("#main");
+const workspaceShell = document.querySelector("#workspace-shell");
 const taskDialog = document.querySelector("#task-dialog");
 const taskForm = document.querySelector("#task-form");
 const eventDialog = document.querySelector("#event-dialog");
@@ -292,6 +296,33 @@ function stopChatReadObserver() {
     chatReadObserver = null;
   }
   visibleMessageIds = new Set();
+}
+
+/** True while the public landing page is showing and workspace activity is paused. */
+let landingSuspended = false;
+
+/**
+ * The public landing page shares this document with the workspace. While it is
+ * showing, nothing in the workspace may keep polling, observing, or holding a
+ * modal dialog open behind it.
+ */
+function suspendWorkspaceForLanding() {
+  landingSuspended = true;
+  stopChatPolling();
+  stopUnreadPolling();
+  stopChatReadObserver();
+  clearResendCooldownTimer();
+  if (taskDialog.open) taskDialog.close();
+  if (eventDialog.open) eventDialog.close();
+}
+
+/** Leaving the landing page for a workspace view: resume what was paused, once. */
+function resumeWorkspaceAfterLanding() {
+  if (!landingSuspended) return;
+  landingSuspended = false;
+  if (!sessionUser || !activeGroup) return;
+  startUnreadPolling();
+  loadUnread({ quiet: true }).catch(() => {});
 }
 
 function clearGroupState() {
@@ -611,7 +642,7 @@ async function loadMessages({ quiet = false } = {}) {
 function startChatPolling() {
   stopChatPolling();
   chatPollTimer = setInterval(() => {
-    if (currentRoute().page !== "chat" || !activeGroup) {
+    if (isLandingRoute() || currentRoute().page !== "chat" || !activeGroup) {
       stopChatPolling();
       return;
     }
@@ -629,6 +660,10 @@ function startUnreadPolling() {
   unreadPollTimer = setInterval(() => {
     if (!activeGroup || !sessionUser) {
       stopUnreadPolling();
+      return;
+    }
+    if (isLandingRoute()) {
+      suspendWorkspaceForLanding();
       return;
     }
     // Chat view refreshes unread via mark-after-display; still poll when not in chat.
@@ -1086,6 +1121,16 @@ function renderApp({ focus = false } = {}) {
 }
 
 async function render({ focus = false } = {}) {
+  // "/" and "#/home" belong to the public landing page (src/landing.js).
+  if (isLandingRoute()) {
+    suspendWorkspaceForLanding();
+    return;
+  }
+  resumeWorkspaceAfterLanding();
+  if (serverProblem) {
+    renderServerProblem();
+    return;
+  }
   const { page, param } = currentRoute();
 
   if (!sessionUser) {
@@ -2007,31 +2052,66 @@ document.addEventListener("visibilitychange", () => {
   scheduleMarkVisibleRead();
 });
 
-async function boot() {
-  document.body.classList.add("auth-loading");
+/**
+ * Message shown when the session check could not get a proper answer from the
+ * API (server asleep, proxy error, database down). Empty when all is well.
+ * "Not signed in" (401) is a proper answer and is not a problem.
+ */
+let serverProblem = "";
+
+function renderServerProblem({ retrying = false } = {}) {
+  main.innerHTML = serverProblemView({ message: serverProblem, retrying });
+  document.title = "Server unavailable · GroupFlow";
+}
+
+/** Ask the API who is signed in. Sets serverProblem instead of guessing when it cannot tell. */
+async function loadSession() {
   try {
     const me = await fetchCurrentUser();
     if (me.ok && me.data.user) {
+      serverProblem = "";
       setChromeForAuth(me.data.user);
       await refreshGroups();
       await restoreActiveGroup();
       updateGroupChrome();
-    } else {
-      setChromeForAuth(null);
+      return;
     }
+    setChromeForAuth(null);
+    serverProblem = isServerProblem(me) ? (me.data.error ?? SERVER_UNAVAILABLE_MESSAGE) : "";
   } catch {
     setChromeForAuth(null);
+    serverProblem = "Could not reach GroupFlow's server. Check your connection, then try again.";
+  }
+}
+
+main.addEventListener("click", async (event) => {
+  if (!event.target.closest("#retry-server")) return;
+  renderServerProblem({ retrying: true });
+  await loadSession();
+  if (serverProblem) showToast("Still not responding");
+  await render({ focus: true });
+});
+
+async function boot() {
+  document.body.classList.add("auth-loading");
+  try {
+    await loadSession();
   } finally {
     document.body.classList.remove("auth-loading");
   }
 
   window.addEventListener("hashchange", () => {
     render({ focus: true });
+    if (isLandingRoute()) {
+      // Focus was on a control in the workspace, which is now hidden.
+      if (workspaceShell?.contains(document.activeElement)) {
+        document.querySelector("#landing-main")?.focus({ preventScroll: true });
+      }
+      return;
+    }
     refreshRouteData(currentRoute().page).catch(() => {});
   });
-  if (!location.hash) {
-    history.replaceState(null, "", sessionUser ? (activeGroup ? "#/dashboard" : "#/groups") : "#/login");
-  }
+  // No hash means the public landing page; it needs no session and no redirect.
   await render({ focus: true });
 }
 

@@ -1,4 +1,5 @@
 import { config as loadEnv } from "dotenv";
+import { normalizeOrigin } from "./middleware/requestGuards.js";
 
 loadEnv();
 
@@ -29,6 +30,14 @@ function hostnameListEnv(name, fallbackList) {
       host = host.replace(/:\d+$/, "");
     }
     return host ? [host] : [];
+  });
+}
+
+/** Origins ("https://host[:port]") only. Wildcards and anything unparsable are dropped. */
+function originListEnv(name) {
+  return listEnv(name, []).flatMap((raw) => {
+    const origin = normalizeOrigin(raw);
+    return origin ? [origin] : [];
   });
 }
 
@@ -71,6 +80,21 @@ export const config = {
    * X-Forwarded-For. Entries a client adds to the header are never trusted.
    */
   trustProxyHops: Math.max(0, intEnv("TRUST_PROXY_HOPS", 0)),
+
+  /**
+   * Origins whose pages may make state-changing requests with the session
+   * cookie, e.g. "https://groupflow.example". Required when the pages are
+   * served from a different host than this server (a frontend proxy). Empty:
+   * only pages served by this server itself are accepted. Never a wildcard.
+   */
+  allowedOrigins: originListEnv("ALLOWED_ORIGINS"),
+
+  /**
+   * Shared secret the frontend proxy sends on every forwarded request. When
+   * set, requests without it are refused (except the health check), so the
+   * proxy is the only way in and TRUST_PROXY_HOPS describes every request.
+   */
+  proxySharedSecret: process.env.PROXY_SHARED_SECRET ?? "",
 
   // --- Chat attachment storage cleanup ---
   /** Minutes between in-process cleanup runs for expired staged uploads. 0 disables. */

@@ -6,6 +6,8 @@
 - [Requirements matrix](requirements-matrix.md) — draft, pending team confirmation
 - [Browser acceptance results](acceptance-results.md)
 - [Deployment readiness](deploy-prep.md) — currently blocked
+- [Deployment runbook](deployment-runbook.md) — Vercel frontend + persistent backend; prepared, not deployed
+- [Public landing page](landing-page.md)
 - [Attachment storage and cleanup](attachment-storage.md)
 - [Checkpoint](checkpoint.md) — where the work stands and what is next
 

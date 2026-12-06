@@ -1,0 +1,50 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "node scripts/build-static.mjs",
+  "outputDirectory": "dist",
+  "routes": [
+    {
+      "src": "/api",
+      "dest": "${GROUPFLOW_BACKEND_ORIGIN}/api",
+      "env": ["GROUPFLOW_BACKEND_ORIGIN"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-groupflow-proxy-secret" },
+          "args": "$GROUPFLOW_PROXY_SECRET",
+          "env": ["GROUPFLOW_PROXY_SECRET"]
+        }
+      ]
+    },
+    {
+      "src": "/api/(.*)",
+      "dest": "${GROUPFLOW_BACKEND_ORIGIN}/api/$1",
+      "env": ["GROUPFLOW_BACKEND_ORIGIN"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-groupflow-proxy-secret" },
+          "args": "$GROUPFLOW_PROXY_SECRET",
+          "env": ["GROUPFLOW_PROXY_SECRET"]
+        }
+      ]
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    }
+  ]
+}

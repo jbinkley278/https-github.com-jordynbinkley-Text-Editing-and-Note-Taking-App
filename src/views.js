@@ -540,6 +540,22 @@ export function notFoundView() {
   return `<h1>Page not found</h1><p><a href="#/dashboard">Back to the dashboard</a></p>`;
 }
 
+/** Shown instead of a sign-in form when the session check could not reach a working API. */
+export function serverProblemView({ message = "", retrying = false } = {}) {
+  return `
+    <div class="auth-panel">
+      <section class="card auth-card" aria-labelledby="server-problem-title">
+        <h1 id="server-problem-title">GroupFlow can't reach its server</h1>
+        <p class="form-error" role="alert">${esc(message)}</p>
+        <p class="muted">GroupFlow could not check whether you are signed in, so it has not shown your workspace. Nothing was changed.</p>
+        <div class="auth-actions">
+          <button type="button" class="btn-primary" id="retry-server"${retrying ? " disabled" : ""}>${retrying ? "Trying…" : "Try again"}</button>
+        </div>
+        <p class="auth-switch muted"><a href="#/home">Back to the home page</a></p>
+      </section>
+    </div>`;
+}
+
 /** mode: "login" | "register" | "verify" */
 export function authView(mode = "login", {
   error = "",

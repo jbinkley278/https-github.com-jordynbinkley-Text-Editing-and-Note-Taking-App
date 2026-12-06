@@ -11,6 +11,7 @@ import { ensureAttachmentIndexes } from "./messages/attachments.js";
 import { startAttachmentCleanupSchedule } from "./messages/attachmentCleanup.js";
 import { ensureEventIndexes } from "./events/service.js";
 import { ensureActivityIndexes } from "./activity/service.js";
+import { checkProductionConfig } from "./productionChecks.js";
 
 async function ensureAllIndexes(db) {
   await ensureAuthIndexes(db);
@@ -25,13 +26,16 @@ async function ensureAllIndexes(db) {
 }
 
 async function start() {
-  const app = createApp();
-  if (config.nodeEnv === "production" && config.trustProxyHops === 0) {
-    console.warn(
-      "TRUST_PROXY_HOPS is 0. If this server is behind a proxy or load balancer, "
-      + "every visitor shares one address for sign-up limits. See docs/deploy-prep.md.",
-    );
+  // Refuse to serve real users from a test, study, or email-less setup.
+  const { fatal, warnings } = checkProductionConfig(config, process.env);
+  for (const message of warnings) console.warn(`Configuration warning: ${message}`);
+  if (fatal.length > 0) {
+    for (const message of fatal) console.error(`Configuration error: ${message}`);
+    console.error("Not starting. See docs/deployment-runbook.md.");
+    process.exit(1);
   }
+
+  const app = createApp();
   const server = app.listen(config.port, () => {
     console.log(`GroupFlow listening on http://localhost:${config.port}`);
     console.log(`Health: http://localhost:${config.port}/api/health`);

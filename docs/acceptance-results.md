@@ -41,7 +41,7 @@ This does **not** certify production email delivery, production Turnstile, or an
 | Keyboard and focus | Pass | Logical tab order, skip link, visible 3 px focus ring on every stop, Escape closes dialogs. |
 | Phone width | **Fixed**, then pass | Chat overflowed sideways at 320 px. After the fix, no page or dialog is wider than the screen at 320 px. |
 | Reduced motion | Pass (by inspection) | Transitions apply only when the user has not asked for reduced motion. |
-| Landing page, WebGL | Not applicable | This checkout has only the app shell. |
+| Landing page, WebGL | Not applicable on 2026-12-03 | That checkout had only the app shell. See the 2026-12-05 section below. |
 
 ## Small things noticed, not changed
 
@@ -49,3 +49,63 @@ This does **not** certify production email delivery, production Turnstile, or an
 - Deletes use the browser's built-in confirmation box.
 - The Groups page still says new accounts are not added to "the demo Group 6 roster", which reads oddly in a real workspace.
 - Task and meeting lists refresh when a page is opened, not continuously. Chat and unread counts poll.
+
+---
+
+# Landing page and frontend/backend split: local walkthrough
+
+**Date:** 2026-12-05 · **Branch:** `landing-vercel-integration` (local, uncommitted working tree on top of `13aa0ca`)
+
+## What this does and does not show
+
+**Local evidence only. Nothing was deployed; Vercel was not involved.**
+
+- Frontend: the static build (`npm run build:web`) served by `scripts/preview-proxy.mjs`, a local stand-in that serves `dist/` and forwards `/api`. It imitates what Vercel documents for forwarded requests; it cannot show Vercel's real limits, caching, TLS, or header handling.
+- Backend: this checkout on port 3100, `NODE_ENV=development`, one trusted proxy hop, the proxy secret and allowed origins set.
+- Database: a throwaway MongoDB on port 27117, database `groupflow_integration_local`. The application, usability, and test databases were not touched.
+- Email: the in-memory adapter with the development code. **No real email was sent.** Turnstile: Cloudflare's published test keys. **The real widget was not exercised.**
+- Because the backend ran in development mode, the session cookie was not `Secure` in the browser. `Secure` in production mode is covered by an automated test only.
+- Two sessions were kept apart as `localhost:4173` (account A) and `127.0.0.1:4173` (account B).
+
+| Evidence level | Status |
+| --- | --- |
+| Local, stand-in proxy | The table below |
+| Staging on Vercel with a real backend | **None yet** |
+| Production | **None yet** |
+
+These are developer checks. They are **not** the five human usability sessions the assignment requires.
+
+## Results
+
+| Area | Result | What was checked |
+| --- | --- | --- |
+| Landing page, signed out | Pass | Loads at `/` without signing in (the only API traffic is the session check at page load). WebGL2 background at desktop width; CSS fallback at 320 px. Example labels present. No sideways overflow. |
+| Calls to action | Pass | "Get started" → registration with the Turnstile widget; "Log in" → login; signed in, "Log in" → dashboard. |
+| Registration → verification → workspace | Pass | Through the proxy, ending on Groups. Cookie not readable by page script; nothing in `localStorage` or `sessionStorage` holds a session. |
+| Session restoration | Pass | Survives a reload and a backend restart. |
+| Invite continuity | Pass | Invite link (built from the frontend origin) opened signed out as B → login page → Home → landing → "Get started" → verify → join page → joined the intended group. |
+| Two accounts | Pass | B saw A's task and message; B's message raised A's unread badge to 1. |
+| Tasks, subtasks, meetings, chat | Pass | Group created; task with a subtask; meeting; messages both ways. |
+| Attachment near the limit | Pass | A 10,484,736-byte file uploaded in the browser and downloaded byte-identical, with `private, no-store` and an attachment disposition. Exactly 10,485,760 bytes up and down, and 413 for one byte more, are covered by an automated test through the same stand-in. |
+| Exactly 10 MB | **Fixed** | A file of exactly 10,485,760 bytes was rejected (the upload parser stopped at the limit instead of above it). Now accepted; one byte more is still 413. |
+| Leaving for Home | Pass | After going from the app to the landing page: 0 API requests in 12 seconds; an open dialog was closed. After leaving the landing page: 0 animation frames requested by it. |
+| No duplicate polling | Pass | After repeated landing ↔ app round trips: one unread request per 3 seconds and one chat request per 3 seconds, never more. |
+| Keyboard | Pass | With the landing page shown, focus stays inside it (0 focusable workspace controls) with a visible 3 px outline. |
+| Narrow layout | **Fixed**, then pass | With the new top-bar "Home" link, "Log out" wrapped to two lines at 320 px. After the fix: no overflow on the landing page or 8 app pages at 320 px. |
+| Reduced motion | Pass (script path only) | With the reduced-motion preference reported to the page's script: no motion class, CSS background, static story. The CSS media-query rules were read, not emulated. |
+| Logout | Pass | After logout and a reload: login view; `/api/auth/me` and `/api/groups` return 401. |
+| Backend unavailable | Pass | Backend stopped: the proxy's plain-text 502 produced "GroupFlow can't reach its server"; "Try again" reported it was still down; the landing page still loaded. Backend restarted: "Try again" recovered, still signed in. |
+| Health and client address | Pass | `/api/health` through the proxy: `databaseReady: true`; `clientAddress` stayed the real address when a made-up `X-Forwarded-For` was sent. |
+| Direct backend access | Pass | API calls to the backend's own address without the proxy secret: 403. A cross-origin page could not read API answers (no CORS headers). |
+| Production start-up check | Pass | With production mode, the in-memory email adapter, and a database named `groupflow_usability`, the server printed the configuration errors and exited without listening. |
+
+## Not shown by this walkthrough
+
+- Anything on Vercel: forwarded body size, the 120-second limit, cookie and `Set-Cookie` pass-through, replacement of the proxy secret header, caching, the 502 page, and that no Function is created.
+- The right `TRUST_PROXY_HOPS` for a real host.
+- Real email, real Turnstile, HTTPS, a phone, Safari, a screen reader.
+
+## Small things noticed, not changed
+
+- On phone widths a signed-in page has two links named "Home" (top bar → landing page, tab bar → dashboard). The top-bar link has the accessible name "GroupFlow home page".
+- A signed-in visitor opening the bare address sees the landing page first.

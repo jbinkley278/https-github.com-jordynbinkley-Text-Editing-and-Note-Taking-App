@@ -54,6 +54,23 @@ test("intended frontend assets still load", async () => {
     assert.equal(assignee.status, 200);
     assert.match(assignee.text, /populateAssigneeSelect/);
 
+    // The public landing page and its modules load without a session cookie.
+    assert.match(root.text, /id="landing-main"/);
+    assert.match(root.text, /id="workspace-shell"/);
+    assert.match(root.text, /href="#\/register"/);
+    assert.match(root.text, /href="#\/login"/);
+    assert.match(root.text, /href="#\/home"/);
+    for (const [asset, contentType] of [
+      ["landing.css", /text\/css/i],
+      ["landing.js", /javascript/i],
+      ["landing-shader.js", /javascript/i],
+      ["apiResponse.js", /javascript/i],
+    ]) {
+      const result = await get(`/src/${asset}`);
+      assert.equal(result.status, 200, `${asset} must load anonymously`);
+      assert.match(result.contentType, contentType);
+    }
+
     const api = await get("/api");
     assert.equal(api.status, 200);
     assert.match(api.text, /GroupFlow API/);
@@ -103,6 +120,12 @@ test("private repository paths cannot return file contents", async () => {
         /assertSafeTestMongoUri/,
         `${path} must not return test helpers`,
       );
+    }
+
+    // Deployment files are private too.
+    for (const path of ["/vercel.json", "/scripts/build-static.mjs", "/dist/index.html", "/.vercelignore"]) {
+      const result = await get(path);
+      assert.notEqual(result.status, 200, `${path} must not be served`);
     }
 
     const traversal = await get("/src/../package.json");
