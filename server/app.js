@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { checkDbHealth } from "./db.js";
 import { createAuthRouter } from "./auth/routes.js";
+import { createCaptchaRouter } from "./captcha/routes.js";
 import { createActivityRouter } from "./activity/routes.js";
 import { createGroupsRouter } from "./groups/routes.js";
 import { createTasksRouter } from "./tasks/routes.js";
@@ -74,6 +75,7 @@ export function createApp() {
   });
 
   app.use("/api/auth", createAuthRouter());
+  app.use("/api/captcha", createCaptchaRouter());
   app.use("/api/groups/:groupId/tasks", createTasksRouter());
   app.use("/api/groups/:groupId/messages", createMessagesRouter());
   app.use("/api/groups/:groupId/attachments", createAttachmentRouter());

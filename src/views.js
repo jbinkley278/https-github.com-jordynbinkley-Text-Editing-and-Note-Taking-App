@@ -568,6 +568,8 @@ export function authView(mode = "login", {
 } = {}) {
   const isRegister = mode === "register";
   const isVerify = mode === "verify";
+  // SIGNUP_MODE=puzzle on the server: one step, a slider puzzle, no emailed code.
+  const puzzleSignup = isRegister && registrationConfig?.mode === "puzzle";
   const title = isVerify
     ? "Verify your email"
     : isRegister
@@ -576,7 +578,9 @@ export function authView(mode = "login", {
   const subtitle = isVerify
     ? `Enter the 6-digit code sent to ${esc(pending?.emailMasked ?? values.email ?? "your email")}.`
     : isRegister
-      ? "Register with your name, email, and password. We will email a verification code."
+      ? puzzleSignup
+        ? "Register with your name, email, and password."
+        : "Register with your name, email, and password. We will email a verification code."
       : "Use your GroupFlow email and password.";
   const field = (name) => esc(fields[name] ?? "");
   const value = (name) => esc(values[name] ?? "");
@@ -616,7 +620,8 @@ export function authView(mode = "login", {
         <h1>${title}</h1>
         <p class="muted">${subtitle}</p>
         ${registrationBlocked ? `<p class="notice notice-error" role="alert">${esc(
-          registrationConfig.turnstileError
+          registrationConfig.registrationError
+            || registrationConfig.turnstileError
             || registrationConfig.emailError
             || registrationConfig.pepperError
             || "Registration is not configured on this server.",
@@ -637,7 +642,10 @@ export function authView(mode = "login", {
             <input name="password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" required${fields.password ? ' aria-invalid="true"' : ""} />
           </label>
           <p class="field-error" data-error="password">${field("password")}</p>
-          ${isRegister ? `
+          ${puzzleSignup ? `
+            ${registrationBlocked ? "" : `<div class="puzzle-host" id="puzzle-host"></div>`}
+            <p class="field-error" data-error="captcha" role="alert">${captchaError}</p>
+          ` : isRegister ? `
             <div class="turnstile-wrap" id="turnstile-wrap">
               ${turnstileReady
                 ? `<div id="cf-turnstile" class="cf-turnstile" data-sitekey="${esc(registrationConfig.turnstileSiteKey)}" data-action="register"></div>`
@@ -646,7 +654,7 @@ export function authView(mode = "login", {
             <p class="field-error" data-error="captcha">${captchaError}</p>
           ` : ""}
           <div class="auth-actions">
-            <button type="submit" class="btn-primary"${registrationBlocked ? " disabled" : ""}>${isRegister ? "Send verification code" : "Sign in"}</button>
+            <button type="submit" class="btn-primary"${registrationBlocked ? " disabled" : ""}>${puzzleSignup ? "Create account" : isRegister ? "Send verification code" : "Sign in"}</button>
           </div>
         </form>
         <p class="auth-switch muted">

@@ -13,6 +13,14 @@ const NON_PRODUCTION_DATABASE = /(_test|_usability|_local)$/i;
 
 const TURNSTILE_TEST_KEY = /^[123]x0{10,}/i;
 
+/** Same rule as server/captcha/service.js: hex or base64 holding at least 32 bytes. */
+function captchaKeyLongEnough(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) return false;
+  if (/^[0-9a-f]+$/i.test(value) && value.length % 2 === 0) return value.length / 2 >= 32;
+  return /^[A-Za-z0-9+/_-]+=*$/.test(value) && Buffer.from(value, "base64").length >= 32;
+}
+
 export function databaseNameFromUri(uri) {
   try {
     const withoutScheme = String(uri ?? "").replace(/^mongodb(\+srv)?:\/\//i, "");
@@ -52,9 +60,10 @@ export function checkProductionConfig(settings, env = {}) {
   }
 
   // --- Email ----------------------------------------------------------------
+  const puzzleSignup = settings.signupMode === "puzzle";
   if (settings.emailAdapter === "memory") {
     fatal.push("EMAIL_ADAPTER=memory: verification emails would never be sent. Unset it and configure Resend.");
-  } else if (!settings.resendApiKey || !settings.emailFrom) {
+  } else if (!puzzleSignup && (!settings.resendApiKey || !settings.emailFrom)) {
     warnings.push("RESEND_API_KEY or EMAIL_FROM is missing. Sign-up stays closed until both are set.");
   }
   if ((env.EXPOSE_DEV_VERIFICATION_CODE ?? "") === "1") {
@@ -62,17 +71,28 @@ export function checkProductionConfig(settings, env = {}) {
   }
 
   // --- Sign-up protection -----------------------------------------------------
-  if (!settings.registrationCodePepper) {
-    warnings.push("REGISTRATION_CODE_PEPPER is missing. Sign-up stays closed until it is set.");
-  }
-  if (!settings.turnstileSiteKey || !settings.turnstileSecretKey) {
-    warnings.push("Turnstile keys are missing. Sign-up stays closed until both are set.");
-  } else if (TURNSTILE_TEST_KEY.test(settings.turnstileSiteKey) || TURNSTILE_TEST_KEY.test(settings.turnstileSecretKey)) {
-    warnings.push("Turnstile is using Cloudflare's test keys. They are refused in production; sign-up stays closed.");
-  }
-  const localOnlyHosts = settings.turnstileAllowedHostnames.every((host) => host === "localhost" || host === "127.0.0.1");
-  if (localOnlyHosts) {
-    warnings.push("TURNSTILE_ALLOWED_HOSTNAMES lists only local names. Set it to the frontend hostname or sign-up checks will fail.");
+  if (puzzleSignup) {
+    // The puzzle replaces Turnstile and the emailed code, so their settings are not needed.
+    warnings.push(
+      "SIGNUP_MODE=puzzle: accounts are created without confirming the email address "
+      + "(emailVerified: false). Meant for the usability study, not for a public launch.",
+    );
+    if (!captchaKeyLongEnough(settings.captchaSecretKey)) {
+      warnings.push("CAPTCHA_SECRET_KEY is missing or shorter than 32 bytes. Sign-up stays closed until it is set.");
+    }
+  } else {
+    if (!settings.registrationCodePepper) {
+      warnings.push("REGISTRATION_CODE_PEPPER is missing. Sign-up stays closed until it is set.");
+    }
+    if (!settings.turnstileSiteKey || !settings.turnstileSecretKey) {
+      warnings.push("Turnstile keys are missing. Sign-up stays closed until both are set.");
+    } else if (TURNSTILE_TEST_KEY.test(settings.turnstileSiteKey) || TURNSTILE_TEST_KEY.test(settings.turnstileSecretKey)) {
+      warnings.push("Turnstile is using Cloudflare's test keys. They are refused in production; sign-up stays closed.");
+    }
+    const localOnlyHosts = settings.turnstileAllowedHostnames.every((host) => host === "localhost" || host === "127.0.0.1");
+    if (localOnlyHosts) {
+      warnings.push("TURNSTILE_ALLOWED_HOSTNAMES lists only local names. Set it to the frontend hostname or sign-up checks will fail.");
+    }
   }
 
   // --- Frontend proxy ---------------------------------------------------------

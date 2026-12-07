@@ -19,6 +19,9 @@ import {
   verifyPendingRegistration,
 } from "./pendingRegistrations.js";
 import { normalizeEmail } from "./validation.js";
+import { UNAVAILABLE_MESSAGE, captchaConfigured } from "../captcha/service.js";
+import { clearCaptchaCookieOptions } from "../captcha/routes.js";
+import { registerWithPuzzleProof } from "./puzzleRegistration.js";
 function dbOr503(res) {
   const db = getDb();
   if (!db) {
@@ -30,10 +33,12 @@ function dbOr503(res) {
 
 function sendAuthError(res, error) {
   const status = error.status ?? 500;
-  if (status >= 500) console.error(error);
+  // A closed sign-up puzzle is reported once by the puzzle service itself.
+  if (status >= 500 && error.code !== "unavailable") console.error(error);
   const payload = { error: error.message || "Internal server error" };
   if (error.fields) payload.fields = error.fields;
   if (error.resendAvailableAt) payload.resendAvailableAt = error.resendAvailableAt;
+  if (error.code) payload.code = error.code;
   return res.status(status).json(payload);
 }
 
@@ -65,6 +70,19 @@ export function createAuthRouter() {
   const router = Router();
 
   router.get("/registration-config", (_req, res) => {
+    if (config.signupMode === "puzzle") {
+      // No Turnstile, mail provider, or code pepper is involved in this mode.
+      const ready = captchaConfigured();
+      return res.json({
+        mode: "puzzle",
+        registrationReady: ready,
+        emailVerification: false,
+        turnstileSiteKey: null,
+        turnstileConfigured: false,
+        emailConfigured: false,
+        ...(ready ? {} : { registrationError: UNAVAILABLE_MESSAGE }),
+      });
+    }
     const turnstile = getTurnstilePublicConfig();
     const emailReady = emailDeliveryConfigured()
       || config.emailAdapter === "memory"
@@ -72,6 +90,7 @@ export function createAuthRouter() {
     const pepperReady = Boolean(config.registrationCodePepper);
     const ready = turnstile.ok && emailReady && pepperReady;
     return res.json({
+      mode: "email",
       turnstileSiteKey: turnstile.ok ? turnstile.siteKey : null,
       turnstileConfigured: turnstile.ok,
       emailConfigured: emailReady,
@@ -90,6 +109,19 @@ export function createAuthRouter() {
       const parsed = validateRegistration(req.body ?? {});
       if (!parsed.ok) {
         return res.status(400).json({ error: parsed.error, fields: parsed.fields });
+      }
+
+      if (config.signupMode === "puzzle") {
+        const { user, repeated } = await registerWithPuzzleProof(db, {
+          ...parsed.value,
+          proofToken: req.body?.captchaProof,
+          browserToken: req.cookies?.[config.captchaCookieName],
+          req,
+        });
+        const { token, expiresAt } = await createSession(db, user._id);
+        res.cookie(config.sessionCookieName, token, sessionCookieOptions(expiresAt));
+        res.clearCookie(config.captchaCookieName, clearCaptchaCookieOptions());
+        return res.status(repeated ? 200 : 201).json({ user: publicUser(user) });
       }
 
       const captcha = await verifyTurnstileToken({

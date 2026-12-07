@@ -8,7 +8,7 @@ It was designed in a separate, older checkout and ported into this branch on 202
 
 | From the landing page | Goes to |
 | --- | --- |
-| "Get started", "Find your team's flow", "Get started with GroupFlow" | `#/register` (Turnstile, then email verification) |
+| "Get started", "Find your team's flow", "Get started with GroupFlow" | `#/register` (Turnstile, then email verification; or the slider puzzle when `SIGNUP_MODE=puzzle`) |
 | "Log in", "Open your workspace" | `#/login`; a visitor who is already signed in is sent on to their dashboard or groups by the existing routing |
 | GroupFlow logo | `#/home` |
 

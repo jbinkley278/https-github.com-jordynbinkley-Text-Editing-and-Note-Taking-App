@@ -134,9 +134,13 @@ Secrets go in the backend host's environment settings only. The two Vercel proje
 | `SESSION_COOKIE_NAME` | No | Optional, default `gf.sid` |
 | `ATTACHMENT_CLEANUP_INTERVAL_MINUTES` | No | Optional, default `60` |
 | `ATTACHMENT_ORPHAN_SWEEP` | No | Optional, default off |
+| `SIGNUP_MODE` | No | Optional. `email` (default) or `puzzle`; see below |
+| `CAPTCHA_SECRET_KEY` | **Yes** | Puzzle mode only: `<64 random hex characters>` |
 | `EMAIL_ADAPTER` | — | Must be unset |
 | `EXPOSE_DEV_VERIFICATION_CODE` | — | Must be unset |
 | `MONGODB_URI_TEST` | — | Must not be set on the host |
+
+With `SIGNUP_MODE=puzzle` the `REGISTRATION_CODE_PEPPER`, `RESEND_API_KEY`, `EMAIL_FROM` and `TURNSTILE_*` rows are not needed and blocking items 3 and 4 above do not apply. That mode creates accounts without confirming the email address and is meant for the usability study, not a public launch: see [signup-puzzle.md](signup-puzzle.md).
 
 ## Smoke test after an authorized deploy
 

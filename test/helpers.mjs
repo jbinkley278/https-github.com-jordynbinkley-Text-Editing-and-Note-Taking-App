@@ -33,6 +33,7 @@ const { becomeReady, closeDb, getDb, stopDbReconnect } = await import("../server
 const { createApp } = await import("../server/app.js");
 const { ensureAuthIndexes } = await import("../server/auth/sessions.js");
 const { ensurePendingRegistrationIndexes } = await import("../server/auth/pendingRegistrations.js");
+const { ensureCaptchaIndexes } = await import("../server/captcha/service.js");
 const { ensureGroupIndexes } = await import("../server/groups/service.js");
 const { ensureTaskIndexes } = await import("../server/tasks/service.js");
 const { ensureMessageIndexes } = await import("../server/messages/service.js");
@@ -57,6 +58,7 @@ const {
 async function ensureAllIndexes(db) {
   await ensureAuthIndexes(db);
   await ensurePendingRegistrationIndexes(db);
+  await ensureCaptchaIndexes(db);
   await ensureGroupIndexes(db);
   await ensureTaskIndexes(db);
   await ensureMessageIndexes(db);
@@ -129,6 +131,8 @@ export async function withServer(run) {
   await db.collection("users").deleteMany({});
   await db.collection("pending_registrations").deleteMany({});
   await db.collection("registration_rate_limits").deleteMany({});
+  await db.collection("captcha_challenges").deleteMany({});
+  await db.collection("captcha_proofs").deleteMany({});
   await clearAttachmentStorage(db);
 
   const emailAdapter = createMemoryEmailAdapter();

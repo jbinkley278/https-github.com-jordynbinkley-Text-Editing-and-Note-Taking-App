@@ -52,6 +52,31 @@ export const config = {
   inviteTtlMs: intEnv("INVITE_TTL_MS", 7 * 24 * 60 * 60 * 1000),
   bcryptCost: intEnv("BCRYPT_COST", 12),
 
+  /**
+   * How people sign up.
+   * - "email" (default): Turnstile check, then a code sent to the address.
+   * - "puzzle": a self-hosted slider puzzle and no email. Accounts are created
+   *   with emailVerified: false. Meant for the usability study, where no mail
+   *   provider is set up. See docs/signup-puzzle.md.
+   */
+  signupMode: (process.env.SIGNUP_MODE ?? "").trim().toLowerCase() === "puzzle" ? "puzzle" : "email",
+
+  // --- Sign-up puzzle (SIGNUP_MODE=puzzle) ---
+  /** At least 32 random bytes, hex or base64. Signs puzzle tokens. Backend only. */
+  captchaSecretKey: process.env.CAPTCHA_SECRET_KEY ?? "",
+  captchaCookieName: process.env.CAPTCHA_COOKIE_NAME ?? "gf.puzzle",
+  /** A puzzle must be solved within two minutes of being issued. */
+  captchaChallengeTtlMs: intEnv("CAPTCHA_CHALLENGE_TTL_MS", 2 * 60 * 1000),
+  /** A solved puzzle may be used for one sign-up within this time. */
+  captchaProofTtlMs: intEnv("CAPTCHA_PROOF_TTL_MS", 5 * 60 * 1000),
+  /** The anonymous cookie that ties a puzzle to one browser. */
+  captchaCookieTtlMs: intEnv("CAPTCHA_COOKIE_TTL_MS", 20 * 60 * 1000),
+  /** Answers that reach the server sooner than this after issue need a believable drag. */
+  captchaMinSolveMs: Math.max(0, intEnv("CAPTCHA_MIN_SOLVE_MS", 350)),
+  captchaMaxIssuedPerIpPerHour: intEnv("CAPTCHA_MAX_ISSUED_PER_IP_PER_HOUR", 120),
+  captchaMaxQuestionsPerIpPerHour: intEnv("CAPTCHA_MAX_QUESTIONS_PER_IP_PER_HOUR", 40),
+  captchaMaxVerifyPerIpPerHour: intEnv("CAPTCHA_MAX_VERIFY_PER_IP_PER_HOUR", 120),
+
   // --- Registration human verification (Cloudflare Turnstile) ---
   turnstileSiteKey: process.env.TURNSTILE_SITE_KEY ?? "",
   turnstileSecretKey: process.env.TURNSTILE_SECRET_KEY ?? "",

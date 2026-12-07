@@ -128,6 +128,8 @@ Environment variables (secrets go in the host's settings only):
 | `TRUST_PROXY_HOPS` | No | Found in step 9.6 |
 | `EMAIL_ADAPTER`, `EXPOSE_DEV_VERIFICATION_CODE`, `MONGODB_URI_TEST` | — | **Must be unset** |
 
+**Study sign-up without Turnstile or email.** Set `SIGNUP_MODE=puzzle` and `CAPTCHA_SECRET_KEY` (**secret**, 64 random hex characters, same command as the pepper) instead of the `REGISTRATION_CODE_PEPPER`, `RESEND_API_KEY`, `TURNSTILE_*` and `EMAIL_FROM` rows, which may then stay unset. Vercel needs no new variable. Accounts are created without confirming the email address; read [signup-puzzle.md](signup-puzzle.md) before choosing this, and run its hosted checks after the deploy.
+
 With `NODE_ENV=production` the server exits at startup if `MONGODB_URI` is missing, names a database ending in `_test`, `_usability`, or `_local`, or if `EMAIL_ADAPTER=memory`. Cloudflare's test keys are refused and exposed verification codes are ignored. Read the first log lines after every deploy: each remaining gap is printed as `Configuration warning:`.
 
 ## 8. Vercel project settings
@@ -177,7 +179,7 @@ Do staging completely before production. Stop at the first failed check.
 ## 10. Checks on the real HTTPS hostname
 
 1. Landing page loads signed out; "Get started" and "Log in" open the right views.
-2. Registration shows the real Turnstile widget; a real mailbox (not the Resend account owner's) receives the code; verifying signs in.
+2. Registration shows the real Turnstile widget; a real mailbox (not the Resend account owner's) receives the code; verifying signs in. In puzzle mode instead: the puzzle loads, solving it and pressing "Create account" signs in, and the checks in [signup-puzzle.md](signup-puzzle.md) pass.
 3. In browser dev tools, the `gf.sid` cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, for the frontend hostname only. Reload: still signed in.
 4. Second account: invite link → sign-up → lands in the invited group. Create and move a task, add a meeting, exchange chat messages.
 5. Attach a file of about 10 MB, send it, download it from the other account, and compare checksums. Repeat on a phone connection. **If the upload fails before reaching GroupFlow, stop: the 10 MB limit cannot be kept through this proxy and the team must choose a product change.** Do not lower the limit quietly.

@@ -8,6 +8,7 @@
 - [Deployment readiness](deploy-prep.md) — currently blocked
 - [Deployment runbook](deployment-runbook.md) — Vercel frontend + persistent backend; prepared, not deployed
 - [Public landing page](landing-page.md)
+- [Sign-up puzzle](signup-puzzle.md) — study sign-up without Turnstile or email; limits and hosted checks
 - [Attachment storage and cleanup](attachment-storage.md)
 - [Checkpoint](checkpoint.md) — where the work stands and what is next
 

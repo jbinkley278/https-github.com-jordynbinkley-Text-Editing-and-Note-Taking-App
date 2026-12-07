@@ -36,6 +36,15 @@ export function registerUser(fields) {
   return api("/api/auth/register", { method: "POST", body: fields });
 }
 
+/** Sign-up puzzle (SIGNUP_MODE=puzzle). kind: "slider" or the non-visual "question". */
+export function fetchPuzzleChallenge(kind = "slider") {
+  return api(`/api/captcha/new${kind === "question" ? "?kind=question" : ""}`);
+}
+
+export function verifyPuzzleAttempt(body) {
+  return api("/api/captcha/verify", { method: "POST", body });
+}
+
 export function verifyEmail(fields) {
   return api("/api/auth/verify-email", { method: "POST", body: fields });
 }

@@ -12,7 +12,7 @@ CSCE 3444 Group 6. GroupFlow keeps a student team’s tasks, deadlines, chat, an
 | API | Express (`server/`) — JSON routes under `/api/*`; also serves the UI from the repo root for local development |
 | Data | MongoDB via the official Node driver — shared groups, tasks, chat, events, activity, sessions |
 
-React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). New accounts require Cloudflare Turnstile on registration and a 6-digit email verification code before a session is created.
+React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). By default (`SIGNUP_MODE=email`) new accounts require Cloudflare Turnstile on registration and a 6-digit email verification code before a session is created. For the usability study, `SIGNUP_MODE=puzzle` replaces both with a self-hosted slider puzzle and creates the account straight away with `emailVerified: false`; see [docs/signup-puzzle.md](docs/signup-puzzle.md).
 
 The site opens on a public landing page (`/` and `/#/home`); "Get started" and "Log in" lead to the existing registration and login views, and the workspace routes (`/#/dashboard`, `/#/tasks`, …) are unchanged. See [docs/landing-page.md](docs/landing-page.md).
 
@@ -48,7 +48,7 @@ Rules:
 - Never point `MONGODB_URI_TEST` at `groupflow`, `admin`, `local`, or `config`.
 - Do not commit `.env` (it is gitignored).
 
-Registration also needs:
+Registration in the default `email` mode also needs:
 
 | Variable | Purpose |
 | --- | --- |
@@ -57,6 +57,15 @@ Registration also needs:
 | `RESEND_API_KEY` + `EMAIL_FROM` | Real email delivery via Resend |
 
 For local UI without Resend, set `EMAIL_ADAPTER=memory` and `EXPOSE_DEV_VERIFICATION_CODE=1` so the verify screen can show the code. **Dev-code / memory-adapter verification does not prove email ownership** — it only exercises the pending→verify flow. Real ownership checks require configured Resend (`RESEND_API_KEY` + `EMAIL_FROM`, `EMAIL_ADAPTER` unset or `resend`). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
+
+To use the slider puzzle instead (no Turnstile, no email, nothing external), set these two and leave the three rows above empty:
+
+| Variable | Purpose |
+| --- | --- |
+| `SIGNUP_MODE=puzzle` | Switches registration to the self-hosted puzzle |
+| `CAPTCHA_SECRET_KEY` | Backend-only signing key, at least 32 random bytes (generate with the command in `.env.example`) |
+
+Puzzle mode does not confirm email ownership and is not proof of a human visitor. Limits, the accessible question alternative, and the hosted checks still to do are in [docs/signup-puzzle.md](docs/signup-puzzle.md).
 
 ### Install and run
 
@@ -118,7 +127,7 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 
 | Surface | Locally implemented & tested (this branch) | Old Render deploy (earlier probe, unverified now) |
 | --- | --- | --- |
-| Auth | Turnstile + pending registration + email code verify/resend + session after verify | Immediate `POST /api/auth/register` → user + `gf.sid` (no Turnstile/OTP routes) |
+| Auth | Turnstile + pending registration + email code verify/resend + session after verify; or, with `SIGNUP_MODE=puzzle`, slider puzzle + immediate account (`emailVerified: false`) | Immediate `POST /api/auth/register` → user + `gf.sid` (no Turnstile/OTP routes) |
 | Chat attachments | GridFS upload/download/delete (membership-gated) | Attachment routes not present |
 | Groups / tasks / calendar / unread / activity | As in the table below | Present on the prior release |
 
@@ -127,6 +136,7 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 | Area | Behavior | SRS (approx.) |
 | --- | --- | --- |
 | Auth | Register + Turnstile → pending account → email code → activate session; login/logout/`/api/auth/me` | FR-01, FR-02, FR-18 |
+| Auth (study mode) | `SIGNUP_MODE=puzzle`: slider puzzle or a question alternative → one-use proof → account and session, no email sent | FR-01 |
 | Groups | Create/join groups, invitation links (no email delivery), member list, roles; expired links say "expired" for 30 days after expiry | FR-03 |
 | Tasks | Group-scoped board: create/edit/delete, status, assignee, priority, due date, subtasks; All / My tasks filter; edits send only the fields that changed | FR-05–FR-08, FR-17 |
 | Calendar | Month view: task due dates (date-only) + team meetings (MongoDB; optional time + IANA zone) | FR-09 |
@@ -183,9 +193,11 @@ src/views.js        Page renderers
 src/asyncScope.js   Generation gates for stale async UI responses
 src/patchDiff.js    Works out which fields an edit actually changed
 src/sessionContinuity.js  Pending invite continuity across auth
+src/puzzleCaptcha.js  Sign-up slider puzzle and its question alternative (puzzle mode)
 src/store.js        Local UI/prototype store (not shared group persistence)
 src/styles.css      Layout and responsive styles
 server/             Express app, MongoDB, auth, groups, tasks, messages, events, activity, profiles
+server/captcha/     Sign-up puzzle: picture drawing, challenges, one-use proofs (puzzle mode)
 server/middleware/requestGuards.js  no-store, origin check, proxy secret check
 server/productionChecks.js  Start-up configuration check for production
 scripts/            attachment-cleanup.js (inspect / clean attachment storage),
@@ -204,6 +216,7 @@ docs/               Course docs, requirements matrix, acceptance results, deploy
 - [Deployment readiness (blocked)](docs/deploy-prep.md)
 - [Deployment runbook (Vercel frontend + persistent backend; not deployed)](docs/deployment-runbook.md)
 - [Public landing page](docs/landing-page.md)
+- [Sign-up puzzle (study mode)](docs/signup-puzzle.md)
 - [Attachment storage and cleanup](docs/attachment-storage.md)
 - [Checkpoint / resume notes](docs/checkpoint.md)
 - [Project Information Sheet](docs/information-sheet.md) (course template; may lag the current GroupFlow stack)
