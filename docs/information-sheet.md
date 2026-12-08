@@ -2,36 +2,43 @@
 
 ## Project
 
-**Name:** Text Editing and Note Taking Application (Noteworthy)
+**Name:** GroupFlow (Smart Collaboration Hub)
 
-**Description:** A responsive web application for creating, editing, organizing, searching, and managing digital notes.
+**Description:** A web app for student project teams. A group gets one place for its task board, calendar, group chat, file sharing and progress tracking, so everyone can see who is doing what and when it's due.
+
+**Course:** CSCE 3444 Software Engineering
 
 **Project group:** Group 6
 
-**Team:** Tobi Akere (team lead), Brandon Clair, Pariyar Sandesh, and Jordyn Binkley
+**Team:** Tobi Akere (team lead), Brandon Clair, Sandesh Pariyar, Jordyn Binkley
 
-**Submission deadline:** Tuesday, September 25 (as provided in the assignment)
+## A note on the repository name
 
-## Required project links
+The repo is still called "Text-Editing-and-Note-Taking-App". At the start of the semester we planned a note-taking app called Noteworthy, and the first commits were a starter for that. Once the SRS was approved (September 2026) the project became GroupFlow. In October the note-app starter was replaced with the GroupFlow app (PR #3), and everything since then is GroupFlow. We kept the repo name so existing links wouldn't break.
 
-| Resource | Link | Status |
-| --- | --- | --- |
-| Production Plan | [Group 6 production plan](production-plan.md) | Complete; verify the public repository link in a logged-out window |
-| Trello board | **[Team must paste the public Trello board URL here]** | Action required: Tobi owns P-03; set “Anyone with the link can view” and assign I-01, I-02, and I-04 |
-| GitHub repository | [jordynbinkley/Text-Editing-and-Note-Taking-App](https://github.com/jordynbinkley/Text-Editing-and-Note-Taking-App) | Initialized with README and implementation |
+## Project links
 
-> **Submission blocker:** The Trello URL cannot be created or inferred from repository files. Tobi must replace the marked text with the board’s share URL, set board visibility so anyone with the link can view it, and confirm the link in a logged-out browser before submission.
+| Resource | Link |
+| --- | --- |
+| GitHub repository | [jbinkley278/https-github.com-jordynbinkley-Text-Editing-and-Note-Taking-App](https://github.com/jbinkley278/https-github.com-jordynbinkley-Text-Editing-and-Note-Taking-App) |
+| Production plan | [production-plan.md](production-plan.md) |
+| Requirements status | [requirements-matrix.md](requirements-matrix.md) |
+| SRS (text export) | [reference/GroupFlow_SRS_Context.md](reference/GroupFlow_SRS_Context.md) |
+| Setup and run instructions | [README](../README.md) |
+| Trello board | _Team to add the public board link_ |
 
-## Required starting assignments
+## Who works on what
 
-| Task | Assigned member | Board state required by Sep 25 |
-| --- | --- | --- |
-| I-01 — Build application shell and responsive note editor | Brandon Clair | Doing |
-| I-02 — Implement local note CRUD and autosave prototype | Pariyar Sandesh | Doing |
-| I-04 — Build REST API and database migrations | Tobi Akere | Assigned |
+| Member | Area |
+| --- | --- |
+| Tobi Akere | Team lead, API and authentication planning |
+| Brandon Clair | Frontend and UX, task workflow, accessibility, code review |
+| Sandesh Pariyar | Backend (Express and MongoDB), sign-up and email verification, chat attachments, tests, deployment prep |
+| Jordyn Binkley | Documentation, repository setup, requirements and acceptance testing |
 
-The task IDs, deadlines, dependencies, and definitions of done are maintained in the [Production Plan](production-plan.md); Trello is the day-to-day status source.
+## Where things stand (December 7, 2026)
 
-## Implementation evidence
-
-Implementation began on September 22, 2026. The repository includes a responsive application shell, note CRUD, debounced autosave, search, pinning, browser persistence, and initial unit tests. Work remaining is tracked by task ID in the [Production Plan](production-plan.md).
+- The app runs locally end to end: sign-up with email verification, groups and invite links, task board, calendar and meetings, group chat with file attachments, progress, member profiles, and logout.
+- 15 of the 18 SRS requirements are complete. FR-11 (notifications) and FR-15 (shared files and notes) are partly done, and FR-16 (peer feedback) hasn't been started. All three are R2 (second release) items.
+- The automated test suite runs on every pull request through GitHub Actions.
+- It isn't deployed yet. Hosting, a production database, an email sending domain and real captcha keys still need to be set up. See [deploy-prep.md](deploy-prep.md).
