@@ -5,12 +5,89 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="GroupFlow - tasks, deadlines, chat and progress for student project teams." />
     <title>GroupFlow</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%279%27 fill=%27%235145cd%27/%3E%3Cpath d=%27M9 14v8m7-13v17m7-14v10%27 stroke=%27white%27 stroke-width=%274%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="src/styles.css" />
+    <link rel="stylesheet" href="src/landing.css" />
   </head>
-  <body>
+  <body class="landing-page">
+    <div id="landing" class="gf-landing">
+      <a class="gf-skip" href="#landing-main">Skip to content</a>
+      <nav class="gf-dock" aria-label="Public navigation">
+        <a class="gf-brand" href="#/home" aria-label="GroupFlow home"><span class="gf-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="gf-brand-wordmark"><span class="gf-brand-wordmark__group">Group</span><span class="gf-brand-wordmark__flow">Flow</span></span></a>
+        <div class="gf-dock-links"><button type="button" data-section="flow-story">The flow</button><button type="button" data-section="features">Workspace</button></div>
+        <div class="gf-dock-actions"><a href="#/login" class="gf-login">Log in</a><a href="#/register" class="gf-nav-cta">Get started <span aria-hidden="true">↗</span></a></div>
+      </nav>
+      <main id="landing-main" tabindex="-1">
+        <section class="gf-hero" aria-labelledby="gf-headline">
+          <div class="gf-aurora" aria-hidden="true"><canvas id="gf-ambient"></canvas></div>
+          <div class="gf-hero-copy">
+            <p class="gf-eyebrow"><span></span> A little less chaos. A lot more together.</p>
+            <h1 id="gf-headline">Group projects.<br>Finally in <span class="gf-flow-word">flow.<svg viewBox="0 0 250 24" aria-hidden="true"><path d="M5 16Q110 -5 245 12"/></svg></span></h1>
+            <p class="gf-lede">Your tasks, conversations, and deadlines.<br>One shared space to move things forward.</p>
+            <div class="gf-actions"><a class="gf-button gf-primary" href="#/register">Find your team's flow <span aria-hidden="true">↗</span></a><button type="button" class="gf-button gf-secondary" data-section="flow-story"><span class="gf-play" aria-hidden="true">▷</span> See how it comes together</button></div>
+            <p class="gf-hero-note">Built for student teams. Made for the work you do together.</p>
+          </div>
+          <div class="gf-stage-wrap">
+            <div class="gf-orbit-note gf-orbit-one"><span class="gf-note-icon">✓</span><div><strong>A clear next step.</strong><small>For everyone on your team.</small></div></div>
+            <div class="gf-product-stage" id="gf-product-stage" role="img" aria-label="Illustrative GroupFlow workspace with tasks, deadlines, and team progress. Example data, not a live account.">
+              <div class="gf-window-bar"><span class="gf-window-dots"><i></i><i></i><i></i></span><span class="gf-window-brand"><span class="gf-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="gf-brand-wordmark"><span class="gf-brand-wordmark__group">Group</span><span class="gf-brand-wordmark__flow">Flow</span></span><span>/ our workspace</span></span><span class="gf-preview-label">Product preview</span></div>
+              <div class="gf-product-body">
+                <aside class="gf-preview-sidebar" aria-hidden="true"><span class="gf-preview-brand"><span class="gf-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="gf-brand-wordmark"><span class="gf-brand-wordmark__group">Group</span><span class="gf-brand-wordmark__flow">Flow</span></span></span><span class="gf-preview-team"><span class="gf-workspace-avatar">D</span><span class="gf-workspace-name"><b>Design Collective</b><small>Student workspace</small></span></span><span class="gf-preview-link selected">◫ &nbsp; Dashboard</span><span class="gf-preview-link">▤ &nbsp; Task Board</span><span class="gf-preview-link">▦ &nbsp; Calendar</span><span class="gf-preview-link">◌ &nbsp; Group Chat <em>2</em></span><span class="gf-preview-link">↗ &nbsp; Progress</span><span class="gf-preview-bottom">4 people. One shared plan.<span class="gf-avatars"><i>JD</i><i>MK</i><i>AL</i><i>SY</i></span></span></aside>
+                <div class="gf-preview-content">
+                  <div class="gf-preview-heading"><div><span class="gf-micro">OUR WORKSPACE</span><h2>Good things happen together.</h2><p>Design Collective · Let's make some progress.</p></div><span class="gf-preview-person">JD</span></div>
+                  <div class="gf-preview-stats"><div><span>Your open tasks</span><strong>3 <i>↗</i></strong></div><div><span>Due this week</span><strong>2 <i>◷</i></strong></div><div><span>Group progress</span><strong>64<small>%</small> <i>✓</i></strong><span class="gf-mini-meter"><i></i></span></div></div>
+                  <div class="gf-preview-columns"><div><div class="gf-preview-subhead"><h3>Your next moves</h3><span>Task board ↗</span></div><div class="gf-preview-task"><span class="gf-check-box"></span><div><b>Bring the research together</b><small>Project discovery · Today</small></div><i>JD</i></div><div class="gf-preview-task"><span class="gf-check-box"></span><div><b>Shape the first prototype</b><small>In progress · Tomorrow</small></div><i>MK</i></div><div class="gf-preview-task gf-task-done"><span class="gf-check-box">✓</span><div><b>Agree on our direction</b><small>Team milestone · Completed</small></div><i>AL</i></div></div><div class="gf-preview-meeting"><span class="gf-micro">UP NEXT</span><span class="gf-meeting-date">THU <b>24</b></span><h3>A quick team sync</h3><p>Bring your ideas.<br>Leave with a plan.</p><span class="gf-avatars"><i>JD</i><i>MK</i><i>AL</i></span></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="gf-orbit-note gf-orbit-two"><span class="gf-orbit-avatar">M</span><div><strong>“It's all in GroupFlow.”</strong><small>Your new favorite group-chat reply.</small></div></div>
+          </div>
+          <div class="gf-hero-foot"><span>Less chasing updates.</span><span>More making things happen.</span><span class="gf-example-note">Illustrative workspace</span></div>
+        </section>
+
+        <section class="gf-story" id="flow-story" aria-labelledby="gf-story-heading">
+          <div class="gf-story-sticky">
+            <div class="gf-story-intro"><p class="gf-section-label">A SHARED RHYTHM</p><h2 id="gf-story-heading">From all over the place.<br>To all on the same page.</h2><p>Good teamwork isn't magic. It's a little clarity, shared.</p></div>
+            <div class="gf-story-layout">
+              <div class="gf-story-steps">
+                <article data-story-step="0"><span class="gf-step-line"></span><h3>Give the chaos a home.</h3><p>Turn “who's doing what?” into a plan. Capture the work, set priorities, and find your next move.</p></article>
+                <article data-story-step="1"><span class="gf-step-line"></span><h3>Bring your people into it.</h3><p>Give tasks an owner. Keep the conversation close. Make room for the next team check-in.</p></article>
+                <article data-story-step="2"><span class="gf-step-line"></span><h3>See it come together.</h3><p>Move work forward and see your team's progress. One small win becomes the next.</p></article>
+              </div>
+              <div class="gf-flow-board" id="gf-flow-board" data-sc-verify-state="initial">
+                <div class="gf-flow-toolbar"><span><span class="gf-story-brand"><span class="gf-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="gf-brand-wordmark"><span class="gf-brand-wordmark__group">Group</span><span class="gf-brand-wordmark__flow">Flow</span></span></span><span class="gf-story-project">The semester project</span></span><small>Illustrative demo</small></div>
+                <div class="gf-flow-columns"><span>THE PLAN</span><span>IN MOTION</span><span>COMING TOGETHER</span></div>
+                <div class="gf-flow-tasks"><div class="gf-flow-task" style="--scatter-x:-35px;--scatter-y:40px;--scatter-r:-9deg"><span class="gf-task-tag">DISCOVER</span><b>Collect the ideas</b><p>Every good project starts here.</p><footer><span class="gf-owner">JD <small>Jordan</small></span><span class="gf-complete">✓ Done</span></footer></div><div class="gf-flow-task" style="--scatter-x:16px;--scatter-y:-20px;--scatter-r:8deg"><span class="gf-task-tag">CREATE</span><b>Build something real</b><p>Turn the shared plan into a first draft.</p><footer><span class="gf-owner">MK <small>Mika</small></span><span class="gf-complete">✓ Done</span></footer></div><div class="gf-flow-task" style="--scatter-x:18px;--scatter-y:55px;--scatter-r:-5deg"><span class="gf-task-tag">REFINE</span><b>Make it better, together</b><p>A little feedback goes a long way.</p><footer><span class="gf-owner">AL <small>Alex</small></span><span class="gf-complete">✓ Done</span></footer></div></div>
+                <div class="gf-flow-connection" aria-hidden="true"><span></span><i>✦</i><span></span></div>
+                <div class="gf-flow-conversation"><span class="gf-orbit-avatar">M</span><div><b>Mika · Team chat</b><p>First draft is ready. Let's talk it through at our team sync.</p></div><span class="gf-flow-time">2:30 PM</span></div>
+                <div class="gf-flow-progress"><div><span>Shared momentum</span><strong>One team. Moving forward.</strong></div><div class="gf-flow-track"><i></i></div><span class="gf-progress-check" aria-hidden="true">✓</span></div>
+              </div>
+            </div>
+            <p class="gf-story-caption">A simple illustration of tasks, team chat, and progress working together.</p>
+          </div>
+        </section>
+
+        <section class="gf-features" id="features" aria-labelledby="gf-features-heading">
+          <div class="gf-section-head"><h2 id="gf-features-heading">Everything you need.<br>Nothing in your way.</h2><p>The familiar pieces of a group project,<br>finally working as one. Try a few below.</p></div>
+          <div class="gf-bento">
+            <article class="gf-feature gf-feature-board"><div class="gf-feature-copy"><span class="gf-feature-symbol" aria-hidden="true">▤</span><h3>Small steps. Real momentum.</h3><p>A task board that makes the next move clear.<br>Give this example a nudge.</p></div><div class="gf-mini-board"><div data-demo-column="0"><h4><i></i> To do</h4><div id="gf-demo-task" class="gf-demo-task"><span class="gf-task-tag">THE SEMESTER PROJECT</span><b>Shape the big idea</b><p><span class="gf-orbit-avatar">J</span> Jordan <small>Due Friday</small></p><button type="button" id="gf-move-task">Start this task <span aria-hidden="true">→</span></button></div></div><div data-demo-column="1"><h4><i></i> In progress</h4><span class="gf-board-placeholder" aria-hidden="true"></span></div><div data-demo-column="2"><h4><i></i> Done</h4><span class="gf-board-placeholder" aria-hidden="true"></span></div></div><p id="gf-task-status" class="gf-demo-caption" role="status">Interactive example · This task is ready to start.</p></article>
+            <article class="gf-feature gf-feature-chat"><div class="gf-feature-copy"><span class="gf-feature-symbol" aria-hidden="true">◌</span><h3>Keep the conversation close.</h3><p>Ideas, questions, and the little breakthroughs.<br>A shared chat for your shared work.</p></div><div class="gf-chat-demo" id="gf-chat-demo"><div><span class="gf-orbit-avatar">A</span><p><b>Alex <small>Team chat</small></b>I added the research notes. What do you think?</p></div><div><span class="gf-orbit-avatar">M</span><p><b>Mika</b>This is coming together!</p></div><div class="gf-demo-reply" hidden><span class="gf-orbit-avatar">Y</span><p><b>You</b>I'll take the next step. Let's do this.</p></div></div><button type="button" class="gf-demo-action" id="gf-chat-reply">Add a little momentum <span aria-hidden="true">↗</span></button><span class="gf-demo-caption">Sample conversation</span></article>
+            <article class="gf-feature gf-feature-calendar"><div class="gf-feature-copy"><span class="gf-feature-symbol" aria-hidden="true">▦</span><h3>Make time for the team.</h3><p>Deadlines and meetings, in the same picture.</p></div><div class="gf-calendar-demo"><div class="gf-calendar-title"><b>A week with a plan</b><small>Example schedule</small></div><div class="gf-week"><button type="button" data-day="0" aria-pressed="false"><span>MON</span>21</button><button type="button" data-day="1" aria-pressed="false"><span>TUE</span>22</button><button type="button" data-day="2" aria-pressed="false"><span>WED</span>23</button><button type="button" data-day="3" aria-pressed="true"><span>THU</span>24<i></i></button><button type="button" data-day="4" aria-pressed="false"><span>FRI</span>25<i></i></button></div><p class="gf-calendar-event" id="gf-calendar-event" role="status"><span>14:30</span> Team sync <small>Bring your ideas.</small></p></div></article>
+            <article class="gf-feature gf-feature-progress"><div class="gf-feature-copy"><span class="gf-feature-symbol" aria-hidden="true">↗</span><h3>Every contribution counts.</h3><p>See completed work and recorded team activity.<br>Progress you can talk about.</p></div><div class="gf-progress-demo"><div class="gf-progress-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle id="gf-demo-ring" cx="60" cy="60" r="50"/></svg><strong id="gf-demo-percent">67<span>%</span></strong></div><div><b id="gf-progress-label">2 of 3 example tasks done</b><p>Try completing the task above<br>to move the whole team forward.</p><span class="gf-avatars"><i>JD</i><i>MK</i><i>AL</i></span></div></div><p class="gf-demo-caption">Illustrative totals · Activity records actions, not effort or quality.</p></article>
+          </div>
+        </section>
+
+        <section class="gf-editorial" aria-labelledby="gf-editorial-heading"><span class="gf-editorial-line" aria-hidden="true"></span><p>FOR THE WORK BETWEEN “WHAT IF” AND “WE DID IT.”</p><h2 id="gf-editorial-heading">Less time coordinating.<br><span>More time creating.</span></h2><div class="gf-editorial-bottom"><p>For the late-night ideas. The first drafts.<br>The people who help you make them better.<br>That's what a shared workspace is for.</p><span class="gf-editorial-signature">Your team.<br>Your pace.<br><b>Your flow.</b></span></div></section>
+        <section class="gf-finale" aria-labelledby="gf-finale-heading"><div class="gf-finale-lines" aria-hidden="true"><i></i><i></i><i></i></div><span class="gf-mark gf-finale-mark" aria-hidden="true"><i></i><i></i><i></i></span><h2 id="gf-finale-heading">Find your team's flow.</h2><p>The next great group project starts with a shared space.</p><a class="gf-button gf-primary" href="#/register">Get started with GroupFlow <span aria-hidden="true">↗</span></a><span class="gf-finale-note">Already part of a team? <a href="#/login">Log in</a></span></section>
+      </main>
+      <footer class="gf-footer"><a href="#/home" class="gf-brand"><span class="gf-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="gf-brand-wordmark"><span class="gf-brand-wordmark__group">Group</span><span class="gf-brand-wordmark__flow">Flow</span></span></a><span>Made for the way students work together.</span><a href="#/login">Open your workspace <span aria-hidden="true">↗</span></a></footer>
+    </div>
+
+    <div id="workspace-shell">
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="topbar">
       <a class="brand" href="#/dashboard">GroupFlow</a>
+      <a class="public-home-link" href="#/home" aria-label="GroupFlow home page" title="GroupFlow home page">Home</a>
       <span class="group-name" id="group-name"></span>
       <span class="user-name" id="user-name" hidden></span>
       <a class="avatar" id="current-user" href="#/members" title="Your profile" hidden></a>
@@ -129,7 +206,8 @@
       </form>
     </dialog>
 
-    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+    </div>
+    <script type="module" src="src/landing.js"></script>
     <script type="module" src="src/app.js"></script>
   </body>
 </html>

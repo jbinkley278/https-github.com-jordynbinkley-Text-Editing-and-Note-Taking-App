@@ -1,0 +1,10 @@
+# Upload only what the static frontend build needs. Everything else stays out
+# of the frontend deployment: the Express server, tests, docs, package files
+# (so nothing here can be mistaken for a server to deploy), and local files.
+/*
+!/index.html
+!/src
+!/vercel.json
+!/scripts
+/scripts/*
+!/scripts/build-static.mjs

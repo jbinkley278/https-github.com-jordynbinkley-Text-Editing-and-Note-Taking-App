@@ -65,7 +65,7 @@ export async function ensurePendingRegistrationIndexes(db) {
   );
 }
 
-async function bumpRateLimit(db, key, limit, windowMs) {
+export async function bumpRateLimit(db, key, limit, windowMs) {
   const now = new Date();
   const windowStart = new Date(now.getTime() - windowMs);
   const limits = db.collection("registration_rate_limits");

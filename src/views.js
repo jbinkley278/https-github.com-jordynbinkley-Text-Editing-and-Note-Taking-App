@@ -540,6 +540,22 @@ export function notFoundView() {
   return `<h1>Page not found</h1><p><a href="#/dashboard">Back to the dashboard</a></p>`;
 }
 
+/** Shown instead of a sign-in form when the session check could not reach a working API. */
+export function serverProblemView({ message = "", retrying = false } = {}) {
+  return `
+    <div class="auth-panel">
+      <section class="card auth-card" aria-labelledby="server-problem-title">
+        <h1 id="server-problem-title">GroupFlow can't reach its server</h1>
+        <p class="form-error" role="alert">${esc(message)}</p>
+        <p class="muted">GroupFlow could not check whether you are signed in, so it has not shown your workspace. Nothing was changed.</p>
+        <div class="auth-actions">
+          <button type="button" class="btn-primary" id="retry-server"${retrying ? " disabled" : ""}>${retrying ? "Trying…" : "Try again"}</button>
+        </div>
+        <p class="auth-switch muted"><a href="#/home">Back to the home page</a></p>
+      </section>
+    </div>`;
+}
+
 /** mode: "login" | "register" | "verify" */
 export function authView(mode = "login", {
   error = "",
@@ -552,6 +568,8 @@ export function authView(mode = "login", {
 } = {}) {
   const isRegister = mode === "register";
   const isVerify = mode === "verify";
+  // SIGNUP_MODE=puzzle on the server: one step, a slider puzzle, no emailed code.
+  const puzzleSignup = isRegister && registrationConfig?.mode === "puzzle";
   const title = isVerify
     ? "Verify your email"
     : isRegister
@@ -560,7 +578,9 @@ export function authView(mode = "login", {
   const subtitle = isVerify
     ? `Enter the 6-digit code sent to ${esc(pending?.emailMasked ?? values.email ?? "your email")}.`
     : isRegister
-      ? "Register with your name, email, and password. We will email a verification code."
+      ? puzzleSignup
+        ? "Register with your name, email, and password."
+        : "Register with your name, email, and password. We will email a verification code."
       : "Use your GroupFlow email and password.";
   const field = (name) => esc(fields[name] ?? "");
   const value = (name) => esc(values[name] ?? "");
@@ -600,7 +620,8 @@ export function authView(mode = "login", {
         <h1>${title}</h1>
         <p class="muted">${subtitle}</p>
         ${registrationBlocked ? `<p class="notice notice-error" role="alert">${esc(
-          registrationConfig.turnstileError
+          registrationConfig.registrationError
+            || registrationConfig.turnstileError
             || registrationConfig.emailError
             || registrationConfig.pepperError
             || "Registration is not configured on this server.",
@@ -621,7 +642,10 @@ export function authView(mode = "login", {
             <input name="password" type="password" autocomplete="${isRegister ? "new-password" : "current-password"}" required${fields.password ? ' aria-invalid="true"' : ""} />
           </label>
           <p class="field-error" data-error="password">${field("password")}</p>
-          ${isRegister ? `
+          ${puzzleSignup ? `
+            ${registrationBlocked ? "" : `<div class="puzzle-host" id="puzzle-host"></div>`}
+            <p class="field-error" data-error="captcha" role="alert">${captchaError}</p>
+          ` : isRegister ? `
             <div class="turnstile-wrap" id="turnstile-wrap">
               ${turnstileReady
                 ? `<div id="cf-turnstile" class="cf-turnstile" data-sitekey="${esc(registrationConfig.turnstileSiteKey)}" data-action="register"></div>`
@@ -630,7 +654,7 @@ export function authView(mode = "login", {
             <p class="field-error" data-error="captcha">${captchaError}</p>
           ` : ""}
           <div class="auth-actions">
-            <button type="submit" class="btn-primary"${registrationBlocked ? " disabled" : ""}>${isRegister ? "Send verification code" : "Sign in"}</button>
+            <button type="submit" class="btn-primary"${registrationBlocked ? " disabled" : ""}>${puzzleSignup ? "Create account" : isRegister ? "Send verification code" : "Sign in"}</button>
           </div>
         </form>
         <p class="auth-switch muted">

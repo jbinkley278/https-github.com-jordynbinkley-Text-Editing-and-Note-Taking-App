@@ -37,7 +37,10 @@ export function parseMultipartFile(req) {
       defParamCharset: "utf8",
       limits: {
         files: 1,
-        fileSize: ATTACHMENT_MAX_BYTES,
+        // The parser reports "limit" on reaching this many bytes, not on passing
+        // it, so a file of exactly 10 MB was refused. One byte of headroom makes
+        // the limit inclusive; the size check below still enforces 10 MB.
+        fileSize: ATTACHMENT_MAX_BYTES + 1,
         fields: 10,
         fieldSize: 8 * 1024,
       },

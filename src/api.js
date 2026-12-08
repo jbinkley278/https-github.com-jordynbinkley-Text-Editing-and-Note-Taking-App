@@ -1,4 +1,11 @@
-/** JSON fetch helper. Auth uses HttpOnly cookies — never store credentials in localStorage. */
+import { interpretApiResponse } from "./apiResponse.js";
+
+/**
+ * JSON fetch helper. Auth uses HttpOnly cookies — never store credentials in localStorage.
+ * Paths are relative ("/api/..."), so the browser always talks to the page's own origin.
+ * A network failure rejects (callers show their own message); an answer that is not
+ * JSON is reported as "server not responding" (see apiResponse.js).
+ */
 export async function api(path, { method = "GET", body, headers } = {}) {
   const response = await fetch(path, {
     method,
@@ -10,16 +17,11 @@ export async function api(path, { method = "GET", body, headers } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  let data = null;
-  const text = await response.text();
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { error: text };
-    }
-  }
-  return { ok: response.ok, status: response.status, data: data ?? {} };
+  return interpretApiResponse({
+    status: response.status,
+    contentType: response.headers.get("content-type") ?? "",
+    text: await response.text(),
+  });
 }
 
 export function fetchCurrentUser() {
@@ -32,6 +34,15 @@ export function fetchRegistrationConfig() {
 
 export function registerUser(fields) {
   return api("/api/auth/register", { method: "POST", body: fields });
+}
+
+/** Sign-up puzzle (SIGNUP_MODE=puzzle). kind: "slider" or the non-visual "question". */
+export function fetchPuzzleChallenge(kind = "slider") {
+  return api(`/api/captcha/new${kind === "question" ? "?kind=question" : ""}`);
+}
+
+export function verifyPuzzleAttempt(body) {
+  return api("/api/captcha/verify", { method: "POST", body });
 }
 
 export function verifyEmail(fields) {
@@ -144,7 +155,7 @@ export function uploadAttachment(groupId, file, { onProgress } = {}) {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/groups/${encodeURIComponent(groupId)}/messages/attachments`);
     xhr.withCredentials = true;
-    xhr.responseType = "json";
+    xhr.responseType = "text";
     if (typeof onProgress === "function") {
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable) return;
@@ -152,12 +163,11 @@ export function uploadAttachment(groupId, file, { onProgress } = {}) {
       };
     }
     xhr.onload = () => {
-      const data = xhr.response ?? {};
-      resolve({
-        ok: xhr.status >= 200 && xhr.status < 300,
+      resolve(interpretApiResponse({
         status: xhr.status,
-        data: typeof data === "object" && data ? data : { error: "Upload failed." },
-      });
+        contentType: xhr.getResponseHeader("content-type") ?? "",
+        text: xhr.responseText ?? "",
+      }));
     };
     xhr.onerror = () => {
       resolve({ ok: false, status: 0, data: { error: "Could not reach the server." } });

@@ -14,3 +14,6 @@ dump/
 *.dump
 .mongo-data/
 
+# Static frontend build output (npm run build:web) and Vercel CLI state
+dist/
+.vercel/

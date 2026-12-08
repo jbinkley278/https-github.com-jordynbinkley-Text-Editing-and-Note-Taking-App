@@ -8,11 +8,15 @@ CSCE 3444 Group 6. GroupFlow keeps a student team’s tasks, deadlines, chat, an
 
 | Layer | Stack |
 | --- | --- |
-| UI | Vanilla HTML, CSS, and JavaScript (`index.html`, `src/`) — hash router, no bundler |
-| API | Express (`server/`) — JSON routes under `/api/*`, static UI served from the repo root |
+| UI | Vanilla HTML, CSS, and JavaScript (`index.html`, `src/`) — public landing page and the app in one page, hash router, no bundler |
+| API | Express (`server/`) — JSON routes under `/api/*`; also serves the UI from the repo root for local development |
 | Data | MongoDB via the official Node driver — shared groups, tasks, chat, events, activity, sessions |
 
-React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). New accounts require Cloudflare Turnstile on registration and a 6-digit email verification code before a session is created.
+React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). By default (`SIGNUP_MODE=email`) new accounts require Cloudflare Turnstile on registration and a 6-digit email verification code before a session is created. For the usability study, `SIGNUP_MODE=puzzle` replaces both with a self-hosted slider puzzle and creates the account straight away with `emailVerified: false`; see [docs/signup-puzzle.md](docs/signup-puzzle.md).
+
+The site opens on a public landing page (`/` and `/#/home`); "Get started" and "Log in" lead to the existing registration and login views, and the workspace routes (`/#/dashboard`, `/#/tasks`, …) are unchanged. See [docs/landing-page.md](docs/landing-page.md).
+
+For hosting, the intended arrangement is a static build of the UI on Vercel that forwards `/api` to this Express server on a persistent Node host, so the browser sees one origin. It is prepared and tested locally only; see the [deployment runbook](docs/deployment-runbook.md).
 
 Shared group data is **not** stored in `localStorage`. The browser store is limited to UI preferences and a separate prototype seed path that is not used as a silent fallback for API-backed groups.
 
@@ -44,7 +48,7 @@ Rules:
 - Never point `MONGODB_URI_TEST` at `groupflow`, `admin`, `local`, or `config`.
 - Do not commit `.env` (it is gitignored).
 
-Registration also needs:
+Registration in the default `email` mode also needs:
 
 | Variable | Purpose |
 | --- | --- |
@@ -53,6 +57,15 @@ Registration also needs:
 | `RESEND_API_KEY` + `EMAIL_FROM` | Real email delivery via Resend |
 
 For local UI without Resend, set `EMAIL_ADAPTER=memory` and `EXPOSE_DEV_VERIFICATION_CODE=1` so the verify screen can show the code. **Dev-code / memory-adapter verification does not prove email ownership** — it only exercises the pending→verify flow. Real ownership checks require configured Resend (`RESEND_API_KEY` + `EMAIL_FROM`, `EMAIL_ADAPTER` unset or `resend`). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
+
+To use the slider puzzle instead (no Turnstile, no email, nothing external), set these two and leave the three rows above empty:
+
+| Variable | Purpose |
+| --- | --- |
+| `SIGNUP_MODE=puzzle` | Switches registration to the self-hosted puzzle |
+| `CAPTCHA_SECRET_KEY` | Backend-only signing key, at least 32 random bytes (generate with the command in `.env.example`) |
+
+Puzzle mode does not confirm email ownership and is not proof of a human visitor. Limits, the accessible question alternative, and the hosted checks still to do are in [docs/signup-puzzle.md](docs/signup-puzzle.md).
 
 ### Install and run
 
@@ -65,7 +78,7 @@ Open <http://localhost:3000>.
 
 - Health: <http://localhost:3000/api/health>  
   - `server: "ok"` — Express is up  
-  - `database: "connected" | "disconnected"` — MongoDB status (process stays up if MongoDB is down)
+  - `database: "connected" | "disconnected"` and `databaseReady: true | false` — MongoDB status (process stays up if MongoDB is down)
   - `clientAddress` — your own address as the server sees it (used to check `TRUST_PROXY_HOPS` on a host)
 - App startup uses `MONGODB_URI` only.
 
@@ -85,6 +98,20 @@ npm test              # safety + unit + integration tests (needs MONGODB_URI_TES
 
 Integration tests fail fast if `MONGODB_URI_TEST` is missing or unsafe — before connecting or deleting anything.
 
+### Static build and local frontend/backend split
+
+```bash
+npm run build:web     # copies index.html and src/ into dist/ (the only files a frontend host serves)
+```
+
+To try the deployed arrangement on one machine, run the backend as usual and, in a second terminal, a local stand-in for the frontend host (it serves `dist/` and forwards `/api`; it is **not** Vercel):
+
+```bash
+GROUPFLOW_BACKEND_ORIGIN=http://127.0.0.1:3000 npm run preview:web
+```
+
+Then open <http://localhost:4173/>. To also exercise the proxy secret, start both sides with the same value (`PROXY_SHARED_SECRET` for the backend, `GROUPFLOW_PROXY_SECRET` for the stand-in) and set `TRUST_PROXY_HOPS=1` and `ALLOWED_ORIGINS=http://localhost:4173` on the backend.
+
 ### Attachment storage housekeeping
 
 ```bash
@@ -96,11 +123,11 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 
 ## Feature status (local vs deployed)
 
-**This branch is not deployed.** Deployment is blocked on the items in [docs/deploy-prep.md](docs/deploy-prep.md). Do not assume <https://groupflow-demo.onrender.com> is live or matches this branch; the right-hand column is from an earlier probe and was not re-checked on 2026-12-03.
+**This branch is not deployed.** Deployment is blocked on the items in [docs/deploy-prep.md](docs/deploy-prep.md); the procedure for when it is authorized is in [docs/deployment-runbook.md](docs/deployment-runbook.md). Do not assume <https://groupflow-demo.onrender.com> is live or matches this branch; the right-hand column is from an earlier probe and was not re-checked on 2026-12-03.
 
 | Surface | Locally implemented & tested (this branch) | Old Render deploy (earlier probe, unverified now) |
 | --- | --- | --- |
-| Auth | Turnstile + pending registration + email code verify/resend + session after verify | Immediate `POST /api/auth/register` → user + `gf.sid` (no Turnstile/OTP routes) |
+| Auth | Turnstile + pending registration + email code verify/resend + session after verify; or, with `SIGNUP_MODE=puzzle`, slider puzzle + immediate account (`emailVerified: false`) | Immediate `POST /api/auth/register` → user + `gf.sid` (no Turnstile/OTP routes) |
 | Chat attachments | GridFS upload/download/delete (membership-gated) | Attachment routes not present |
 | Groups / tasks / calendar / unread / activity | As in the table below | Present on the prior release |
 
@@ -109,6 +136,7 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 | Area | Behavior | SRS (approx.) |
 | --- | --- | --- |
 | Auth | Register + Turnstile → pending account → email code → activate session; login/logout/`/api/auth/me` | FR-01, FR-02, FR-18 |
+| Auth (study mode) | `SIGNUP_MODE=puzzle`: slider puzzle or a question alternative → one-use proof → account and session, no email sent | FR-01 |
 | Groups | Create/join groups, invitation links (no email delivery), member list, roles; expired links say "expired" for 30 days after expiry | FR-03 |
 | Tasks | Group-scoped board: create/edit/delete, status, assignee, priority, due date, subtasks; All / My tasks filter; edits send only the fields that changed | FR-05–FR-08, FR-17 |
 | Calendar | Month view: task due dates (date-only) + team meetings (MongoDB; optional time + IANA zone) | FR-09 |
@@ -120,6 +148,8 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 | Profiles | Member profile views (no password hashes exposed) | FR-14 |
 | Dashboard / progress | Open tasks, due this week, progress, unread, upcoming deadlines, recent activity | — |
 | Health | `/api/health` + static hosting of the UI | — |
+| Landing page | Public page at `/` and `/#/home` with labeled, illustrative examples (no account data); WebGL background with a CSS fallback; workspace polling stops while it is shown | — |
+| Request safety | API answers are never cacheable; requests that change data must come from the site's own origin; optional proxy secret so only the frontend host can reach the API; a non-JSON answer to an API call is shown as "server not responding" | — |
 
 ### Remaining blockers and limitations
 
@@ -127,12 +157,14 @@ Requirement status is in the [requirements matrix](docs/requirements-matrix.md):
 
 **Blocking deployment** (see [docs/deploy-prep.md](docs/deploy-prep.md)):
 
-- No production database, no verified Resend sending domain, no real Turnstile widget, no team authorization. Until then use `EMAIL_ADAPTER=memory` locally only (it does **not** prove email ownership). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
+- No production or staging database, no verified Resend sending domain, no real Turnstile widget, no Vercel project or backend host, no team authorization. Until then use `EMAIL_ADAPTER=memory` locally only (it does **not** prove email ownership). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
 - No backups configured.
 
-**Not verified** (local testing cannot show these): real email delivery through Resend, the real Turnstile widget, behavior on any deployed host, response times, and backups.
+**Not verified** (local testing cannot show these): real email delivery through Resend, the real Turnstile widget, behavior on any deployed host, response times, and backups. For the Vercel arrangement specifically: whether a 10 MB attachment passes through Vercel's proxy (its documentation gives no limit for forwarded requests), cookie and header pass-through, and that no server code is deployed there. The frontend/backend split was exercised only with a local stand-in proxy.
 
-**Must be set per host:** `TRUST_PROXY_HOPS` (how many proxies sit in front of the server). It decides which address the sign-up limits count against, defaults to 0, and has not been verified on any host. See [docs/deploy-prep.md](docs/deploy-prep.md).
+**Must be set per host:** `TRUST_PROXY_HOPS` (how many proxies sit in front of the server). It decides which address the sign-up limits count against, defaults to 0, and has not been verified on any host. With a frontend proxy also set `ALLOWED_ORIGINS` and `PROXY_SHARED_SECRET`. See [docs/deploy-prep.md](docs/deploy-prep.md).
+
+**Production start-up check:** with `NODE_ENV=production` the server refuses to start without `MONGODB_URI`, on a database whose name ends in `_test`, `_usability`, or `_local`, or with `EMAIL_ADAPTER=memory`, and logs a warning for each other missing setting.
 
 **Limitations:**
 
@@ -144,22 +176,34 @@ Requirement status is in the [requirements matrix](docs/requirements-matrix.md):
 - Two people editing the **same field** of a task or meeting: the last save wins. A task's subtask list counts as one field.
 - Contribution totals are recorded best-effort and can under-count.
 - Prefer a single local server on port 3000; a second `npm start` fails with `EADDRINUSE`.
-- This checkout does **not** include a separate marketing landing page (the app shell is `index.html`).
+- A signed-in visitor who opens the bare address sees the landing page; "Log in" there goes straight to their dashboard. On phone widths a signed-in page has two links named "Home": the top bar's leads to the landing page, the tab bar's to the dashboard.
+- Attachments of exactly 10 MB are now accepted (the limit used to reject a file of exactly 10,485,760 bytes); one byte more is still refused.
 
 ## Code layout
 
 ```
-index.html          App shell (signed-in workspace + auth screens)
-src/api.js          Fetch helpers (cookie credentials)
+index.html          Public landing page + app shell (signed-in workspace + auth screens)
+src/landing.js      Landing page mount/unmount, animation scheduler, local examples
+src/landing-shader.js  WebGL2 background for the landing page (CSS fallback otherwise)
+src/landing.css     Landing page styles
+src/api.js          Fetch helpers (cookie credentials, relative /api paths)
+src/apiResponse.js  Tells an API answer from a proxy/host error page
 src/app.js          Hash router and UI event handling
 src/views.js        Page renderers
 src/asyncScope.js   Generation gates for stale async UI responses
 src/patchDiff.js    Works out which fields an edit actually changed
 src/sessionContinuity.js  Pending invite continuity across auth
+src/puzzleCaptcha.js  Sign-up slider puzzle and its question alternative (puzzle mode)
 src/store.js        Local UI/prototype store (not shared group persistence)
 src/styles.css      Layout and responsive styles
 server/             Express app, MongoDB, auth, groups, tasks, messages, events, activity, profiles
-scripts/            attachment-cleanup.js (inspect / clean attachment storage)
+server/captcha/     Sign-up puzzle: picture drawing, challenges, one-use proofs (puzzle mode)
+server/middleware/requestGuards.js  no-store, origin check, proxy secret check
+server/productionChecks.js  Start-up configuration check for production
+scripts/            attachment-cleanup.js (inspect / clean attachment storage),
+                    build-static.mjs (dist/ for a frontend host), preview-proxy.mjs (local stand-in)
+vercel.json         Frontend host configuration: static dist/, /api forwarded to the backend
+.vercelignore       Keeps server code, tests, and docs out of frontend uploads
 test/               Safety URI tests + API/integration suites (isolated test DB)
 .env.example        Non-secret configuration placeholders
 docs/               Course docs, requirements matrix, acceptance results, deploy readiness, checkpoint
@@ -170,6 +214,9 @@ docs/               Course docs, requirements matrix, acceptance results, deploy
 - [Requirements matrix (Draft — pending team confirmation)](docs/requirements-matrix.md)
 - [Browser acceptance results](docs/acceptance-results.md)
 - [Deployment readiness (blocked)](docs/deploy-prep.md)
+- [Deployment runbook (Vercel frontend + persistent backend; not deployed)](docs/deployment-runbook.md)
+- [Public landing page](docs/landing-page.md)
+- [Sign-up puzzle (study mode)](docs/signup-puzzle.md)
 - [Attachment storage and cleanup](docs/attachment-storage.md)
 - [Checkpoint / resume notes](docs/checkpoint.md)
 - [Project Information Sheet](docs/information-sheet.md) (course template; may lag the current GroupFlow stack)

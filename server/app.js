@@ -5,12 +5,14 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { checkDbHealth } from "./db.js";
 import { createAuthRouter } from "./auth/routes.js";
+import { createCaptchaRouter } from "./captcha/routes.js";
 import { createActivityRouter } from "./activity/routes.js";
 import { createGroupsRouter } from "./groups/routes.js";
 import { createTasksRouter } from "./tasks/routes.js";
 import { createMessagesRouter } from "./messages/routes.js";
 import { createAttachmentRouter } from "./messages/attachmentRoutes.js";
 import { createEventsRouter } from "./events/routes.js";
+import { createOriginGuard, createProxyGate, noStore } from "./middleware/requestGuards.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -23,6 +25,20 @@ export function createApp() {
   // address that many proxies back, counting from the right of
   // X-Forwarded-For; anything a client put on the left is ignored.
   app.set("trust proxy", config.trustProxyHops > 0 ? config.trustProxyHops : false);
+
+  // Everything under /api is per-user and must never be stored by a browser,
+  // proxy, or CDN. Set first so it also covers errors and the checks below.
+  app.use("/api", noStore);
+
+  // With PROXY_SHARED_SECRET set, the frontend proxy is the only way in. The
+  // health check stays open for the host's own monitoring.
+  app.use("/api", createProxyGate({
+    secret: config.proxySharedSecret,
+    exemptPaths: ["/health"],
+  }));
+
+  // Cookie-authenticated changes must come from GroupFlow's own pages.
+  app.use("/api", createOriginGuard({ allowedOrigins: config.allowedOrigins }));
 
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
@@ -59,12 +75,18 @@ export function createApp() {
   });
 
   app.use("/api/auth", createAuthRouter());
+  app.use("/api/captcha", createCaptchaRouter());
   app.use("/api/groups/:groupId/tasks", createTasksRouter());
   app.use("/api/groups/:groupId/messages", createMessagesRouter());
   app.use("/api/groups/:groupId/attachments", createAttachmentRouter());
   app.use("/api/groups/:groupId/events", createEventsRouter());
   app.use("/api/groups/:groupId/activity", createActivityRouter());
   app.use("/api/groups", createGroupsRouter());
+
+  // The API only ever answers in JSON, including for paths that do not exist.
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not found." });
+  });
 
   // Public frontend only — never serve the repo root (server/, test/, package.json, .env, docs, etc.).
   app.get(["/", "/index.html"], (_req, res) => {
