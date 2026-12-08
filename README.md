@@ -12,7 +12,7 @@ CSCE 3444 Group 6. GroupFlow keeps a student team’s tasks, deadlines, chat, an
 | API | Express (`server/`) — JSON routes under `/api/*`, static UI served from the repo root |
 | Data | MongoDB via the official Node driver — shared groups, tasks, chat, events, activity, sessions |
 
-React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). There is no Cloudflare Turnstile (or other CAPTCHA) on registration.
+React / Tailwind migration is deferred. Auth uses email/password with bcrypt hashing and HttpOnly session cookies (`gf.sid`). New accounts require Cloudflare Turnstile on registration and a 6-digit email verification code before a session is created.
 
 Shared group data is **not** stored in `localStorage`. The browser store is limited to UI preferences and a separate prototype seed path that is not used as a silent fallback for API-backed groups.
 
@@ -44,6 +44,16 @@ Rules:
 - Never point `MONGODB_URI_TEST` at `groupflow`, `admin`, `local`, or `config`.
 - Do not commit `.env` (it is gitignored).
 
+Registration also needs:
+
+| Variable | Purpose |
+| --- | --- |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile widget (dummy keys OK in development) |
+| `REGISTRATION_CODE_PEPPER` | HMAC secret for verification codes at rest |
+| `RESEND_API_KEY` + `EMAIL_FROM` | Real email delivery via Resend |
+
+For local UI without Resend, set `EMAIL_ADAPTER=memory` and `EXPOSE_DEV_VERIFICATION_CODE=1` so the verify screen can show the code. **Dev-code / memory-adapter verification does not prove email ownership** — it only exercises the pending→verify flow. Real ownership checks require configured Resend (`RESEND_API_KEY` + `EMAIL_FROM`, `EMAIL_ADAPTER` unset or `resend`). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
+
 ### Install and run
 
 ```bash
@@ -56,6 +66,7 @@ Open <http://localhost:3000>.
 - Health: <http://localhost:3000/api/health>  
   - `server: "ok"` — Express is up  
   - `database: "connected" | "disconnected"` — MongoDB status (process stays up if MongoDB is down)
+  - `clientAddress` — your own address as the server sees it (used to check `TRUST_PROXY_HOPS` on a host)
 - App startup uses `MONGODB_URI` only.
 
 Watch mode:
@@ -74,48 +85,93 @@ npm test              # safety + unit + integration tests (needs MONGODB_URI_TES
 
 Integration tests fail fast if `MONGODB_URI_TEST` is missing or unsafe — before connecting or deleting anything.
 
-## Implemented features
+### Attachment storage housekeeping
+
+```bash
+npm run attachments:inspect   # dry run: reports what would be removed, changes nothing
+npm run attachments:cleanup   # removes expired abandoned uploads
+```
+
+Both use `MONGODB_URI` and print the target host and database first. Add `-- --orphans` to include stored files that have no metadata row. The server also runs the cleanup hourly on its own (`ATTACHMENT_CLEANUP_INTERVAL_MINUTES`, `0` to disable). Details: [docs/attachment-storage.md](docs/attachment-storage.md).
+
+## Feature status (local vs deployed)
+
+**This branch is not deployed.** Deployment is blocked on the items in [docs/deploy-prep.md](docs/deploy-prep.md). Do not assume <https://groupflow-demo.onrender.com> is live or matches this branch; the right-hand column is from an earlier probe and was not re-checked on 2026-12-03.
+
+| Surface | Locally implemented & tested (this branch) | Old Render deploy (earlier probe, unverified now) |
+| --- | --- | --- |
+| Auth | Turnstile + pending registration + email code verify/resend + session after verify | Immediate `POST /api/auth/register` → user + `gf.sid` (no Turnstile/OTP routes) |
+| Chat attachments | GridFS upload/download/delete (membership-gated) | Attachment routes not present |
+| Groups / tasks / calendar / unread / activity | As in the table below | Present on the prior release |
+
+### Locally implemented features
 
 | Area | Behavior | SRS (approx.) |
 | --- | --- | --- |
-| Auth | Register (name, email, password), login, logout, `/api/auth/me`, HttpOnly sessions | FR-01, FR-02, FR-18 |
-| Groups | Create/join groups, invitation codes (no email delivery), member list, roles | FR-03 |
-| Tasks | Group-scoped board: create/edit/delete, status, assignee, priority, due date, subtasks | FR-05–FR-08 |
+| Auth | Register + Turnstile → pending account → email code → activate session; login/logout/`/api/auth/me` | FR-01, FR-02, FR-18 |
+| Groups | Create/join groups, invitation links (no email delivery), member list, roles; expired links say "expired" for 30 days after expiry | FR-03 |
+| Tasks | Group-scoped board: create/edit/delete, status, assignee, priority, due date, subtasks; All / My tasks filter; edits send only the fields that changed | FR-05–FR-08, FR-17 |
 | Calendar | Month view: task due dates (date-only) + team meetings (MongoDB; optional time + IANA zone) | FR-09 |
 | Chat | Group messages in MongoDB; open chat polls ~every 3s | FR-10 |
-| Unread | Per-user read cursor; unread counts on dashboard / nav (not full notification center) | FR-04 (partial vs FR-11) |
-| Activity | Best-effort contribution feed/summary after mutations (not atomic; totals may be incomplete) | FR-13 |
+| Chat attachments | One file per message via GridFS (≤10 MB; JPEG/PNG/WebP/PDF/TXT/DOCX/XLSX/PPTX); authenticated download; delete by uploader or coordinator; abandoned uploads cleaned up | FR-15 (partial) |
+| Unread | Per-user read cursor; unread counts on dashboard / nav (not a notification center) | FR-04; FR-11 (partial) |
+| Activity | Contribution feed/summary recorded after each change (best-effort; totals may under-count) | FR-13 |
+| Logout | Ends the server session; a failed logout is reported and does not pretend to sign out | FR-18 |
 | Profiles | Member profile views (no password hashes exposed) | FR-14 |
 | Dashboard / progress | Open tasks, due this week, progress, unread, upcoming deadlines, recent activity | — |
 | Health | `/api/health` + static hosting of the UI | — |
 
-## Remaining limitations
+### Remaining blockers and limitations
 
-- No Google / OAuth sign-in.
-- No email delivery for invitations (codes only).
-- No file attachments, search, or peer feedback.
-- FR-11-style notification center (beyond unread message counts) is not implemented.
-- Chat is polling-based, not WebSockets.
-- No production deploy/DNS/ops hardening in this branch.
-- Prefer a single local server on port 3000; a second `npm start` will fail with `EADDRINUSE`.
+Requirement status is in the [requirements matrix](docs/requirements-matrix.md): 15 of 18 complete, FR-11 and FR-15 partial, FR-16 missing. It is a draft pending team confirmation.
+
+**Blocking deployment** (see [docs/deploy-prep.md](docs/deploy-prep.md)):
+
+- No production database, no verified Resend sending domain, no real Turnstile widget, no team authorization. Until then use `EMAIL_ADAPTER=memory` locally only (it does **not** prove email ownership). Dummy Turnstile keys are rejected when `NODE_ENV=production`.
+- No backups configured.
+
+**Not verified** (local testing cannot show these): real email delivery through Resend, the real Turnstile widget, behavior on any deployed host, response times, and backups.
+
+**Must be set per host:** `TRUST_PROXY_HOPS` (how many proxies sit in front of the server). It decides which address the sign-up limits count against, defaults to 0, and has not been verified on any host. See [docs/deploy-prep.md](docs/deploy-prep.md).
+
+**Limitations:**
+
+- No malware scanning for chat attachments (type, size, and file-signature checks only), and no per-group storage quota.
+- No Google / OAuth sign-in. Invitation links are copied, not emailed. No email or push notifications.
+- No project files page or shared notes (FR-15), no peer feedback (FR-16), no text search.
+- Any group member can create, edit, assign, and delete tasks; there is no coordinator-only restriction and no member removal.
+- Chat and unread counts poll (about every 3 seconds); task and meeting lists refresh when a page is opened. No WebSockets.
+- Two people editing the **same field** of a task or meeting: the last save wins. A task's subtask list counts as one field.
+- Contribution totals are recorded best-effort and can under-count.
+- Prefer a single local server on port 3000; a second `npm start` fails with `EADDRINUSE`.
+- This checkout does **not** include a separate marketing landing page (the app shell is `index.html`).
 
 ## Code layout
 
 ```
-index.html          App shell
+index.html          App shell (signed-in workspace + auth screens)
 src/api.js          Fetch helpers (cookie credentials)
 src/app.js          Hash router and UI event handling
 src/views.js        Page renderers
+src/asyncScope.js   Generation gates for stale async UI responses
+src/patchDiff.js    Works out which fields an edit actually changed
+src/sessionContinuity.js  Pending invite continuity across auth
 src/store.js        Local UI/prototype store (not shared group persistence)
 src/styles.css      Layout and responsive styles
 server/             Express app, MongoDB, auth, groups, tasks, messages, events, activity, profiles
+scripts/            attachment-cleanup.js (inspect / clean attachment storage)
 test/               Safety URI tests + API/integration suites (isolated test DB)
 .env.example        Non-secret configuration placeholders
-docs/               Course docs and reference materials
+docs/               Course docs, requirements matrix, acceptance results, deploy readiness, checkpoint
 ```
 
 ## Documentation
 
+- [Requirements matrix (Draft — pending team confirmation)](docs/requirements-matrix.md)
+- [Browser acceptance results](docs/acceptance-results.md)
+- [Deployment readiness (blocked)](docs/deploy-prep.md)
+- [Attachment storage and cleanup](docs/attachment-storage.md)
+- [Checkpoint / resume notes](docs/checkpoint.md)
 - [Project Information Sheet](docs/information-sheet.md) (course template; may lag the current GroupFlow stack)
 - [Production Plan](docs/production-plan.md)
-- [Reference materials](docs/reference/) (SRS/context and setup notes)
+- [Reference materials](docs/reference/) — includes the SRS text export; the DOCX the team approves is the authoritative source
