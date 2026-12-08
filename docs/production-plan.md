@@ -1,102 +1,110 @@
-# Production Plan — Text Editing and Note Taking Application
+# Production Plan: GroupFlow
 
-**Plan version:** 1.0
+**Project group:** Group 6, CSCE 3444 Software Engineering
 
-**Planning date:** September 22, 2026
+**Team:** Tobi Akere, Brandon Clair, Sandesh Pariyar, Jordyn Binkley
 
-**Target release:** October 23, 2026
+**Last updated:** December 7, 2026
 
-**Project group:** Group 6
+This plan replaces the September plan for the Noteworthy note-taking app. That was our first idea. After the SRS was approved we switched to GroupFlow, so the schedule below covers the GroupFlow work: what we planned, what's done, and what's left.
 
-**Team:** Tobi Akere, Brandon Clair, Pariyar Sandesh, Jordyn Binkley
+## What we're building
 
-**Information Sheet submission deadline:** Tuesday, September 25 (as provided in the assignment)
+GroupFlow is a collaboration hub for student project teams. A team coordinator creates a group and invites teammates with a link. Members share a task board (To Do, In Progress, Done), a calendar with deadlines and meetings, a group chat with file attachments, and a progress page that shows how the work is split across the team.
 
-## Product goal and success criteria
+The 18 functional requirements are in section 4 of the SRS ([text export](reference/GroupFlow_SRS_Context.md)). [requirements-matrix.md](requirements-matrix.md) tracks each requirement's status.
 
-Build a responsive web application where authenticated users can create, edit, autosave, organize, search, and delete notes. The release is successful when the critical user journey passes on current Chrome, Firefox, and Safari; no high-severity accessibility or security issue remains; and at least 90% of planned acceptance tests pass.
+**Release goal:** a signed-in student can create or join a group, manage tasks, see deadlines, chat with the team and check progress, with private group data visible only to that group's members.
 
-## Roles and working agreement
+## Tech stack
 
-| Member | Primary responsibility | Review responsibility |
+- **Frontend:** plain HTML, CSS and JavaScript (no framework), served by the backend or as a static build
+- **Backend:** Node.js with Express
+- **Database:** MongoDB (attachments stored in GridFS)
+- **Auth:** email and password with bcrypt, httpOnly session cookies, and a 6-digit email verification code at sign-up (Cloudflare Turnstile for bot checks, or a self-hosted slider puzzle for the usability study)
+- **Testing:** Node's built-in test runner against a separate `_test` database, run by GitHub Actions on every pull request
+
+## Roles
+
+| Member | Main responsibility | Reviews |
 | --- | --- | --- |
-| Tobi Akere | Team lead, API, authentication, deployment | Architecture and pull requests |
-| Brandon Clair | UI system, responsive editor, accessibility | UX acceptance criteria |
-| Pariyar Sandesh | Data model, search, testing, documentation | Test coverage and release checklist |
-| Jordyn Binkley | Product coordination, documentation, and acceptance testing | Requirements and release readiness |
+| Tobi Akere | Team lead; team collaboration, requirements input, testing | Requirements |
+| Brandon Clair | Frontend and UX, task workflow, accessibility | Pull requests, UX acceptance |
+| Sandesh Pariyar | Backend, database, sign-up and attachments, tests, deployment prep | Test coverage |
+| Jordyn Binkley | Documentation, interface requirements, traceability, testing | Release readiness |
 
-Work is tracked on Trello; each task has one owner, deadline, acceptance criteria, and status. Work is completed through a feature branch and reviewed pull request. The team holds a 15-minute check-in Monday/Wednesday/Friday and a Friday demo/retrospective.
+Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.com/b/z3LbdeiB/group-6-production-board) in Trello. Code work happens on feature branches and goes into `main` through a reviewed pull request.
 
-## Milestones and task schedule
+## Timeline so far
 
-| ID | Task / deliverable | Owner | Start | Due | Dependency | Status / definition of done |
-| --- | --- | --- | --- | --- | --- | --- |
-| P-01 | Confirm scope, personas, and user stories | Tobi | Sep 22 | Sep 23 | — | In progress; stories approved by team |
-| P-02 | Set up repository, README, ignore rules, and PR template | Pariyar | Sep 22 | Sep 22 | — | **Done** |
-| P-03 | Create Trello workflow and enter/assign backlog | Tobi | Sep 22 | Sep 23 | P-01 | To do; board shared and ≥3 cards assigned |
-| P-04 | Produce wireframes and responsive interaction states | Brandon | Sep 22 | Sep 25 | P-01 | In progress; desktop/mobile states reviewed |
-| P-05 | Define data model and API contract | Pariyar | Sep 23 | Sep 25 | P-01 | To do; schemas and errors documented |
-| I-01 | Build application shell and responsive note editor | Brandon | Sep 22 | Sep 28 | P-04 | **Started**; keyboard-usable at 360–1440 px |
-| I-02 | Implement local note CRUD and autosave prototype | Pariyar | Sep 22 | Sep 28 | P-05 | **Started**; unit tests pass and data persists |
-| I-03 | Implement search, pinning, folders, and tags | Pariyar | Sep 29 | Oct 2 | I-02 | To do; filters return expected notes |
-| I-04 | Build REST API and database migrations | Tobi | Sep 28 | Oct 5 | P-05 | To do; CRUD integration tests pass |
-| I-05 | Add registration, login, logout, and session handling | Tobi | Oct 2 | Oct 7 | I-04 | To do; protected routes reject anonymous users |
-| I-06 | Connect UI to API and resolve offline/error states | Brandon | Oct 6 | Oct 9 | I-01, I-04 | To do; all states provide actionable feedback |
-| Q-01 | Add unit and integration test suites | Pariyar | Sep 24 | Oct 12 | I-02, I-04 | In progress; core data functions covered |
-| Q-02 | Run keyboard, contrast, and screen-reader audit | Brandon | Oct 9 | Oct 13 | I-06 | To do; WCAG 2.2 AA blockers resolved |
-| Q-03 | Cross-browser and responsive acceptance testing | Team | Oct 12 | Oct 15 | I-06 | To do; test matrix signed off |
-| Q-04 | Security review: validation, authorization, secrets | Tobi | Oct 12 | Oct 15 | I-05 | To do; no critical/high findings |
-| R-01 | Prepare deployment configuration and runbook | Tobi | Oct 14 | Oct 19 | Q-04 | To do; staging deploy reproducible |
-| R-02 | Complete user guide, architecture notes, and demo script | Pariyar | Oct 14 | Oct 20 | I-06 | To do; links and screenshots verified |
-| R-03 | User acceptance test and defect triage | Team | Oct 19 | Oct 21 | Q-01–Q-04 | To do; release blockers closed |
-| R-04 | Production release and smoke test | Tobi | Oct 22 | Oct 23 | R-01–R-03 | To do; health checks and critical journey pass |
+| Date | What happened |
+| --- | --- |
+| Sep 2 | Concept sketches and team expectations |
+| Sep 4 | SRS v1.0 for GroupFlow |
+| Sep 18 to 24 | Digital wireframe and UI design |
+| Sep 22 | First production plan and a note-app starter (PRs #1 and #2, before the switch) |
+| Oct 4 | Sprint 1 design document |
+| Oct 14 | Note-app starter replaced with the GroupFlow app shell: dashboard, task board, calendar, chat, progress, members (PR #3) |
+| Oct 22 | Express and MongoDB backend merged, with the app now saving to the database (PR #5) |
+| Oct 27 | First presentation and narrated demo video |
+| Nov 8 | Risk management document |
+| Dec 7 | Email-verified sign-up, chat attachments, reliability fixes and CI merged (PR #6); review fixes for sign-up security, logout and loading states (PR #7); landing page, slider-puzzle sign-up and Vercel deployment prep (PR #8) |
 
-## Sprint outcomes
+## Task status
 
-1. **Sprint 1 (Sep 22–28): Foundation.** Approved requirements, wireframes, data/API design, responsive shell, and local CRUD prototype.
-2. **Sprint 2 (Sep 29–Oct 5): Core features.** Organization/search tools, database, API, and initial integration tests.
-3. **Sprint 3 (Oct 6–12): Integration.** Authentication, UI/API integration, error handling, and expanded automated tests.
-4. **Sprint 4 (Oct 13–23): Quality and release.** Accessibility, security, browser validation, documentation, UAT, and deployment.
-
-## Risks and responses
-
-| Risk | Probability / impact | Mitigation | Owner |
+| ID | Task | Owner | Status |
 | --- | --- | --- | --- |
-| API integration takes longer than expected | Medium / High | Agree on contract early; use fixtures while API is built | Tobi |
-| Data loss during autosave | Low / High | Debounce writes, add persistence tests, retain timestamps | Pariyar |
-| Accessibility defects found late | Medium / Medium | Use semantic controls from Sprint 1 and audit in Sprint 3 | Brandon |
-| Team availability delays a critical task | Medium / Medium | Document handoffs, flag blockers within one workday | Tobi |
-| Scope expansion threatens release | Medium / High | Prioritize CRUD/auth/search; defer collaboration/export | Team |
+| P-01 | Scope, personas and user stories (SRS) | Team | Done |
+| P-02 | Repository, README and ignore rules | Jordyn, Sandesh | Done |
+| P-03 | Trello board and assignments | Team | Done; board is public with assigned cards |
+| P-04 | Wireframes and UI design | Brandon | Done |
+| P-05 | Data model and API design | Sandesh | Done |
+| I-01 | App shell, navigation and responsive layout | Brandon | Done |
+| I-02 | Task board, task details and subtasks | Brandon | Done |
+| I-03 | Calendar, meetings, chat, progress and profiles | Brandon, Sandesh | Done |
+| I-04 | REST API and MongoDB storage | Sandesh | Done |
+| I-05 | Registration, email verification, login, logout and sessions | Sandesh | Done |
+| I-06 | Connect the UI to the API, plus error and offline states | Brandon, Sandesh | Done |
+| I-07 | Groups, invite links and roles | Sandesh | Done |
+| I-08 | Chat file attachments | Sandesh | Done |
+| I-09 | Notifications beyond in-app badges (FR-11) | Team | Partial |
+| I-10 | Central files page or shared notes (FR-15) | Team | Partial |
+| I-11 | Peer feedback (FR-16) | Team | Not started |
+| Q-01 | Unit and integration tests, plus CI | Sandesh | Done |
+| Q-02 | Keyboard, contrast and screen-reader audit | Brandon | In progress; keyboard and focus checked, full audit still to do |
+| Q-03 | Browser and phone-width acceptance testing | Sandesh, Brandon | Done locally ([acceptance-results.md](acceptance-results.md)) |
+| Q-04 | Security review: validation, authorization, secrets | Brandon, Sandesh | Done for current features (PRs #6 and #7) |
+| R-01 | Deployment setup and runbook | Sandesh | Runbook written; deployment blocked on accounts ([deploy-prep.md](deploy-prep.md)) |
+| R-02 | User guide, architecture notes and demo script | Jordyn | To do |
+| R-03 | Final acceptance test with the whole team | Team | To do |
+| R-04 | Release and smoke test | Team | To do |
 
-## Initial Trello assignments
+## What's left
 
-These cards are the minimum work that must be present and assigned on the shared board before the September 25 submission deadline:
+1. **Decide the three open requirements.** Is the in-app unread badge and activity feed enough for FR-11? Is a Files page listing chat attachments enough for FR-15? Do we build peer feedback (FR-16) or list it as future work? All three are "should" or second-release items in the SRS.
+2. **Finish the accessibility audit** (Q-02).
+3. **Decide on deployment.** If the final demo needs a live site, someone has to set up hosting, a MongoDB database, an email sending domain and Turnstile keys. Steps are in [deployment-runbook.md](deployment-runbook.md). If we demo locally, this can be skipped.
+4. **Final docs and demo:** user guide, demo script, and a last run-through on a clean machine using the README.
+5. **Small fixes found in testing:** on the Invite page the sidebar highlights the wrong item, and the hidden task form keeps the last task's title after logout.
 
-| Trello card | Assignee | Due date | First action | Evidence of progress |
-| --- | --- | --- | --- | --- |
-| I-01 — Responsive note editor | Brandon | Sep 28 | Compare the implementation shell with the approved digital wireframe and record responsive gaps | Application shell committed; desktop and mobile review recorded on the card |
-| I-02 — Local CRUD and autosave | Pariyar | Sep 28 | Validate create, update, delete, and persistence behavior | Store implementation and passing unit tests linked on the card |
-| I-04 — REST API and migrations | Tobi | Oct 5 | Draft note endpoints, request fields, and response/error shapes | API contract attached to the card and reviewed by the team |
+## Risks
 
-P-03 requires Tobi to copy these assignments to Trello, invite the team, and enable public link viewing. Each owner moves their card to **Doing** when the first action begins and posts evidence in the card rather than reporting progress only in chat.
-
-## September 25 submission gate
-
-Before submitting the Information Sheet, Group 6 will complete this checklist:
-
-- [x] Production Plan is complete and linked from the Information Sheet.
-- [ ] Production Plan link opens in a logged-out/private browser window.
-- [ ] Public Trello URL is pasted into the Information Sheet and opens while logged out.
-- [ ] I-01, I-02, and I-04 are assigned to Brandon, Pariyar, and Tobi respectively.
-- [x] GitHub repository link opens and the repository contains an initialized README.
-- [x] Implementation has started and the initial source/tests are committed.
-- [ ] One teammate performs a final link and spelling review before submission.
+| Risk | Likelihood / impact | What we're doing about it | Owner |
+| --- | --- | --- | --- |
+| Running out of time on the open R2 requirements | Medium / Medium | Agree on the smallest version of each, or defer it and say so in the final report | Team |
+| Deployment accounts not set up before the demo | Medium / High | Make sure the local demo works on its own; deployment is a bonus | Sandesh |
+| A large pull request goes in without review | Medium / Medium | Every PR gets at least one reviewer before merge; CI must pass | Brandon |
+| Something breaks the night before the demo | Low / High | Run the README setup and demo script on a clean machine a few days early | Jordyn |
+| Team availability during finals | Medium / Medium | Post blockers in the group chat within a day and hand off work in writing | Tobi |
 
 ## Release checklist
 
-- All release-blocking acceptance criteria and migrations pass in staging.
-- Automated tests, lint/static checks, and manual browser matrix are recorded.
-- Secrets are stored outside source control; backups and rollback are documented.
-- README, Information Sheet, production plan, user guide, and board are current.
-- Product owner approves UAT; team completes post-deploy smoke test.
-
+- [x] All R1 requirements complete and tested
+- [x] Automated tests pass in CI on `main`
+- [x] Two-account browser walkthrough done locally
+- [x] Secrets kept out of the repo (`.env` is ignored; `.env.example` documents each setting)
+- [ ] Decision recorded for FR-11, FR-15 and FR-16
+- [ ] Accessibility audit finished
+- [ ] README setup tested on a clean machine
+- [ ] Demo script and user guide written
+- [ ] Deployed and smoke tested, if the course requires a live site

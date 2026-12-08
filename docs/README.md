@@ -1,7 +1,7 @@
 # Group 6 project documentation
 
-- [Project Information Sheet](information-sheet.md) — submission links and starting assignments
-- [Production Plan](production-plan.md) — scope, owners, schedule, milestones, risks, and release checklist
+- [Project Information Sheet](information-sheet.md) — what GroupFlow is, team, links, current status
+- [Production Plan](production-plan.md) — roles, timeline, task status, what's left, risks, release checklist
 
 - [Requirements matrix](requirements-matrix.md) — draft, pending team confirmation
 - [Browser acceptance results](acceptance-results.md)
