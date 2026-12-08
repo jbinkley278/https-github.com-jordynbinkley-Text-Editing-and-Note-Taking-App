@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { config } from "../config.js";
 import { hashPassword } from "./passwords.js";
+import { createSessionToken, hashToken } from "./sessions.js";
 import {
   codesMatch,
   generateRegistrationCode,
@@ -10,14 +11,49 @@ import {
 
 const PURPOSE = "registration_verification";
 
+/** Cookie that ties a pending sign-up to the browser that started it. */
+export const PENDING_REGISTRATION_COOKIE = "gf.pending";
+
+/**
+ * How long a pending sign-up is kept after it was last touched. This is longer
+ * than the code itself (expiresAt) so an expired code can still be resent
+ * without filling in the form again.
+ */
+export const PENDING_REGISTRATION_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export function pendingRegistrationCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: config.nodeEnv === "production",
+    path: "/api/auth",
+    maxAge: PENDING_REGISTRATION_RETENTION_MS,
+  };
+}
+
 export async function ensurePendingRegistrationIndexes(db) {
-  await db.collection("pending_registrations").createIndex(
-    { emailNormalized: 1 },
-    { unique: true },
-  );
-  await db.collection("pending_registrations").createIndex(
-    { expiresAt: 1 },
-    { expireAfterSeconds: 0 },
+  const pending = db.collection("pending_registrations");
+  await pending.createIndex({ emailNormalized: 1 }, { unique: true });
+
+  // The TTL used to sit on expiresAt, which is the code's 10 minute expiry, so
+  // the whole row vanished with the code and "resend" had nothing to resend.
+  // Drop that index and expire rows on purgeAt instead.
+  let indexes = [];
+  try {
+    indexes = await pending.indexes();
+  } catch (error) {
+    if (!(error?.code === 26 || error?.codeName === "NamespaceNotFound")) throw error;
+  }
+  for (const index of indexes) {
+    const keys = Object.keys(index.key ?? {});
+    if (keys.length === 1 && keys[0] === "expiresAt" && index.expireAfterSeconds !== undefined) {
+      await pending.dropIndex(index.name);
+    }
+  }
+  await pending.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 });
+  await pending.updateMany(
+    { purgeAt: { $exists: false } },
+    [{ $set: { purgeAt: { $add: ["$$NOW", PENDING_REGISTRATION_RETENTION_MS] } } }],
   );
   await db.collection("registration_rate_limits").createIndex(
     { key: 1 },
@@ -116,6 +152,17 @@ export async function startPendingRegistration(db, {
     throw error;
   }
 
+  // Starting again for an email that already has a pending sign-up follows
+  // the same cooldown as "resend", so it cannot be used to skip the wait or to
+  // reset the wrong-code counter on every call.
+  const existingPending = await db.collection("pending_registrations").findOne({ emailNormalized });
+  if (existingPending?.resendAvailableAt && existingPending.resendAvailableAt > now) {
+    const error = new Error("A code was just sent to this email. Please wait before trying again.");
+    error.status = 429;
+    error.resendAvailableAt = existingPending.resendAvailableAt.toISOString();
+    throw error;
+  }
+
   const ip = clientIp(req);
   const hourMs = 60 * 60 * 1000;
   const emailLimit = await bumpRateLimit(
@@ -146,6 +193,7 @@ export async function startPendingRegistration(db, {
   const codeHash = hashRegistrationCode(code);
   const expiresAt = new Date(now.getTime() + config.registrationCodeTtlMs);
   const resendAvailableAt = new Date(now.getTime() + config.registrationResendCooldownMs);
+  const browserToken = createSessionToken();
 
   await db.collection("pending_registrations").updateOne(
     { emailNormalized },
@@ -155,6 +203,8 @@ export async function startPendingRegistration(db, {
         email: emailNormalized,
         emailNormalized,
         passwordHash,
+        browserTokenHash: hashToken(browserToken),
+        purgeAt: new Date(now.getTime() + PENDING_REGISTRATION_RETENTION_MS),
         purpose: PURPOSE,
         codeHash,
         codeIssuedAt: now,
@@ -177,9 +227,11 @@ export async function startPendingRegistration(db, {
   });
   if (!sent.ok) {
     // Leave pending row so the user can retry resend; surface send failure clearly.
+    // The browser still needs its token to verify after a successful resend.
     const error = new Error(sent.error || "Could not send the verification email.");
     error.status = 502;
     error.fields = { email: error.message };
+    error.browserToken = browserToken;
     throw error;
   }
 
@@ -193,7 +245,9 @@ export async function startPendingRegistration(db, {
   if (config.exposeDevVerificationCode) {
     payload.devCode = code;
   }
-  return payload;
+  // The route stores browserToken in an httpOnly cookie; only the browser that
+  // holds it can verify this sign-up (see verifyPendingRegistration).
+  return { payload, browserToken };
 }
 
 export async function resendPendingRegistrationCode(db, {
@@ -261,6 +315,7 @@ export async function resendPendingRegistrationCode(db, {
         codeHash,
         codeIssuedAt: now,
         expiresAt,
+        purgeAt: new Date(now.getTime() + PENDING_REGISTRATION_RETENTION_MS),
         failedAttempts: 0,
         resendAvailableAt,
         lastIp: ip,
@@ -301,6 +356,7 @@ export async function resendPendingRegistrationCode(db, {
 export async function verifyPendingRegistration(db, {
   emailNormalized,
   code,
+  browserToken,
   req,
   now = new Date(),
 }) {
@@ -325,8 +381,22 @@ export async function verifyPendingRegistration(db, {
     throw error;
   }
 
+  // Anyone can submit the register form with someone else's email, which
+  // replaces the stored password. Only the browser that started the current
+  // sign-up holds its token, so a code entered elsewhere cannot activate an
+  // account with a password the email owner did not choose.
+  if (pending.browserTokenHash
+    && (!browserToken || hashToken(String(browserToken)) !== pending.browserTokenHash)) {
+    const error = new Error(
+      "This sign-up was started again somewhere else, or in another browser. Register again to get a new code.",
+    );
+    error.status = 403;
+    error.fields = { code: error.message };
+    throw error;
+  }
+
   if (pending.expiresAt && pending.expiresAt <= now) {
-    await db.collection("pending_registrations").deleteOne({ _id: pending._id });
+    // Keep the row so "Resend code" can issue a new one.
     const error = new Error("This verification code has expired. Request a new code.");
     error.status = 410;
     throw error;

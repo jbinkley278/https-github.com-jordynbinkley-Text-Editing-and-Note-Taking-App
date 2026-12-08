@@ -248,6 +248,33 @@ test("an upload named by a message is preserved and reported, not deleted", asyn
   });
 });
 
+test("preserved uploads do not block cleanup of newer abandoned uploads", async () => {
+  await withServer(async ({ request, register, db }) => {
+    const { groupId, owner } = await groupWithOwner(request, register);
+    const kept = await stage(request, groupId);
+    await db.collection("messages").insertOne({
+      groupId: new ObjectId(groupId),
+      senderId: new ObjectId(owner.user.id),
+      text: "interrupted",
+      attachmentId: new ObjectId(kept),
+      createdAt: new Date(),
+    });
+    await stage(request, groupId); // abandoned, expires later than `kept`
+
+    // limit 1: the first run can only look at the oldest row, which is kept.
+    const first = await runAttachmentCleanup(db, { now: afterStagedGrace(), dryRun: false, limit: 1 });
+    assert.equal(first.staged.preserved.length, 1);
+    assert.equal(first.staged.deleted, 0);
+
+    // The next run must move past it instead of examining it again.
+    const second = await runAttachmentCleanup(db, { now: afterStagedGrace(), dryRun: false, limit: 1 });
+    assert.equal(second.staged.preserved.length, 0);
+    assert.equal(second.staged.deleted, 1);
+    assert.equal(second.staged.held, 1);
+    assert.deepEqual(await storage(db), { files: 1, chunks: 1, meta: 1 });
+  });
+});
+
 test("files whose metadata already disappeared are swept only after the grace period", async () => {
   await withServer(async ({ request, register, db }) => {
     const { groupId } = await groupWithOwner(request, register);

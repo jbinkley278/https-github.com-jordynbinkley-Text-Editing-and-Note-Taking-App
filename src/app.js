@@ -104,6 +104,9 @@ let chatSending = false;
 let chatDraft = "";
 /** @type {File | null} */
 let chatPendingFile = null;
+// The upload already stored for chatPendingFile, so retrying a failed send
+// reuses it instead of uploading the same file again.
+let chatUploaded = null; // { file, id }
 /** @type {number | null} */
 let chatUploadProgress = null;
 /** @type {ReturnType<typeof setInterval> | null} */
@@ -299,9 +302,9 @@ function clearGroupState() {
   stopUnreadPolling();
   stopChatReadObserver();
   groupSelectGate.invalidate();
-  tasksLoadGate.invalidate();
+  invalidateTasksLoad();
   messagesLoadGate.invalidate();
-  eventsLoadGate.invalidate();
+  invalidateEventsLoad();
   activityLoadGate.invalidate();
   unreadLoadGate.invalidate();
   profileLoadGate.invalidate();
@@ -354,6 +357,18 @@ function applyWorkspaceState() {
   syncMembersIntoState();
 }
 
+// A save replaces the list locally and makes any load in flight stale. That
+// load can no longer clear its own loading flag, so clear it here.
+function invalidateTasksLoad() {
+  tasksLoadGate.invalidate();
+  tasksLoading = false;
+}
+
+function invalidateEventsLoad() {
+  eventsLoadGate.invalidate();
+  eventsLoading = false;
+}
+
 async function loadTasks({ quiet = false, keepOnError = false } = {}) {
   if (!activeGroup || !state) return { ok: false };
   const groupId = activeGroup.id;
@@ -394,7 +409,9 @@ async function loadActivity({ quiet = false, keepOnError = false } = {}) {
   if (!scope.isCurrent() || activeGroup?.id !== groupId) {
     return { ok: false, stale: true };
   }
-  if (!quiet) activityLoading = false;
+  // Any current result ends loading, including a quiet one that replaced
+  // a non-quiet load still in flight (that load returns stale above).
+  activityLoading = false;
   if ((!feedResult.ok || !summaryResult.ok) && keepOnError) return { ok: false, feedResult, summaryResult };
   if (!feedResult.ok || !summaryResult.ok) {
     activityError = feedResult.data.error ?? summaryResult.data.error ?? "Could not load activity.";
@@ -474,7 +491,9 @@ async function loadUnread({ quiet = false } = {}) {
   if (!scope.isCurrent() || activeGroup?.id !== groupId) {
     return { ok: false, stale: true };
   }
-  if (!quiet) unreadLoading = false;
+  // Any current result ends loading, including a quiet one that replaced
+  // a non-quiet load still in flight (that load returns stale above).
+  unreadLoading = false;
   if (!result.ok) {
     unreadError = result.data.error ?? "Could not load unread messages.";
     unreadCount = null;
@@ -581,7 +600,9 @@ async function loadMessages({ quiet = false } = {}) {
   if (!scope.isCurrent() || activeGroup?.id !== groupId || !state) {
     return { ok: false, stale: true };
   }
-  if (!quiet) chatLoading = false;
+  // Any current result ends loading, including a quiet one that replaced
+  // a non-quiet load still in flight (that load returns stale above).
+  chatLoading = false;
   if (!result.ok) {
     if (!quiet) {
       chatError = result.data.error ?? "Could not load messages.";
@@ -791,9 +812,9 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   stopChatPolling();
   stopUnreadPolling();
   stopChatReadObserver();
-  tasksLoadGate.invalidate();
+  invalidateTasksLoad();
   messagesLoadGate.invalidate();
-  eventsLoadGate.invalidate();
+  invalidateEventsLoad();
   activityLoadGate.invalidate();
   unreadLoadGate.invalidate();
   profileLoadGate.invalidate();
@@ -1290,7 +1311,12 @@ async function handleAuthSubmit(form) {
     }
   } finally {
     const liveSubmit = document.querySelector("#auth-form [type='submit']");
-    if (liveSubmit) liveSubmit.disabled = false;
+    // The register form renders its button disabled when sign-up is not
+    // configured on the server; leave it that way.
+    const blocked = document.querySelector("#auth-form")?.dataset.mode === "register"
+      && registrationConfigCache
+      && !registrationConfigCache.registrationReady;
+    if (liveSubmit && !blocked) liveSubmit.disabled = false;
   }
 }
 
@@ -1513,10 +1539,10 @@ taskForm.addEventListener("submit", async (event) => {
     }
     const saved = result.data.task;
     if (editingId) {
-      tasksLoadGate.invalidate();
+      invalidateTasksLoad();
       state.tasks = state.tasks.map((t) => (t.id === saved.id ? saved : t));
     } else {
-      tasksLoadGate.invalidate();
+      invalidateTasksLoad();
       state.tasks = [...state.tasks, saved];
     }
     taskDialog.close();
@@ -1540,7 +1566,7 @@ document.querySelector("#delete-task").addEventListener("click", async () => {
     showToast(result.data.error ?? "Could not delete task");
     return;
   }
-  tasksLoadGate.invalidate();
+  invalidateTasksLoad();
   state.tasks = state.tasks.filter((t) => t.id !== editingId);
   taskDialog.close();
   showToast("Task deleted");
@@ -1629,10 +1655,10 @@ eventForm.addEventListener("submit", async (event) => {
     }
     const saved = result.data.event;
     if (editingEventId) {
-      eventsLoadGate.invalidate();
+      invalidateEventsLoad();
       state.events = state.events.map((e) => (e.id === saved.id ? saved : e));
     } else {
-      eventsLoadGate.invalidate();
+      invalidateEventsLoad();
       state.events = [...state.events, saved];
     }
     selectedDate = saved.date;
@@ -1657,7 +1683,7 @@ document.querySelector("#delete-event").addEventListener("click", async () => {
     showToast(result.data.error ?? "Could not delete meeting");
     return;
   }
-  eventsLoadGate.invalidate();
+  invalidateEventsLoad();
   state.events = state.events.filter((e) => e.id !== editingEventId);
   eventDialog.close();
   showToast("Meeting deleted");
@@ -1784,7 +1810,7 @@ main.addEventListener("click", async (event) => {
       render();
       return;
     }
-    tasksLoadGate.invalidate();
+    invalidateTasksLoad();
     state.tasks = state.tasks.map((t) => (t.id === id ? result.data.task : t));
     showToast("Task moved");
     await loadActivity({ quiet: true });
@@ -1819,7 +1845,7 @@ main.addEventListener("click", async (event) => {
       render();
       return;
     }
-    eventsLoadGate.invalidate();
+    invalidateEventsLoad();
     state.events = state.events.filter((e) => e.id !== id);
     showToast("Meeting deleted");
     await loadActivity({ quiet: true });
@@ -1879,7 +1905,9 @@ main.addEventListener("submit", async (event) => {
   const leftGroup = () => activeGroup?.id !== groupId || !state;
   try {
     let attachmentId = null;
-    if (chatPendingFile) {
+    if (chatPendingFile && chatUploaded?.file === chatPendingFile) {
+      attachmentId = chatUploaded.id;
+    } else if (chatPendingFile) {
       const uploaded = await uploadAttachment(groupId, chatPendingFile, {
         onProgress: (pct) => {
           chatUploadProgress = pct;
@@ -1898,12 +1926,15 @@ main.addEventListener("submit", async (event) => {
         return;
       }
       attachmentId = uploaded.data.attachment?.id ?? null;
+      if (attachmentId) chatUploaded = { file: chatPendingFile, id: attachmentId };
       chatUploadProgress = 100;
     }
 
     const result = await sendMessage(groupId, { text, attachmentId });
     if (leftGroup()) return;
     if (!result.ok) {
+      // A rejected attachment (expired or already used) must be uploaded again.
+      if (result.data.fields?.attachmentId) chatUploaded = null;
       chatDraft = text;
       chatSendError = result.data.fields?.text
         ?? result.data.fields?.attachmentId
@@ -1914,6 +1945,7 @@ main.addEventListener("submit", async (event) => {
     }
     chatDraft = "";
     chatPendingFile = null;
+    chatUploaded = null;
     chatUploadProgress = null;
     chatSendError = "";
     applyMessagesFromServer([...(state.messages ?? []), result.data.message]);
@@ -1961,7 +1993,7 @@ main.addEventListener("drop", async (event) => {
     showToast(result.data.error ?? "Could not update status");
     await loadTasks({ quiet: true });
   } else {
-    tasksLoadGate.invalidate();
+    invalidateTasksLoad();
     state.tasks = state.tasks.map((t) => (t.id === id ? result.data.task : t));
     showToast("Task moved");
     await loadActivity({ quiet: true });
@@ -1983,13 +2015,15 @@ logoutButton.addEventListener("click", async () => {
   logoutButton.disabled = true;
   try {
     const result = await logoutUser();
-    if (!result.ok) {
+    // When the database is down the server still clears this browser's cookie
+    // (cookieCleared), so the user is signed out here even though the server
+    // could not end the session itself. Any other failure keeps them signed in.
+    if (!result.ok && !result.data?.cookieCleared) {
       showToast(result.data?.error ?? "Could not sign out. Try again.");
       return;
     }
-    // Only clear the local session after the server confirms logout.
     setChromeForAuth(null);
-    showToast("Signed out");
+    showToast(result.ok ? "Signed out" : "Signed out on this device");
     location.hash = "#/login";
     await render({ focus: true });
   } catch {
