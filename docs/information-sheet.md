@@ -25,16 +25,16 @@ The repo is still called "Text-Editing-and-Note-Taking-App". At the start of the
 | Requirements status | [requirements-matrix.md](requirements-matrix.md) |
 | SRS (text export) | [reference/GroupFlow_SRS_Context.md](reference/GroupFlow_SRS_Context.md) |
 | Setup and run instructions | [README](../README.md) |
-| Trello board | _Team to add the public board link_ |
+| Trello board | [Group 6 Production Board](https://trello.com/b/z3LbdeiB/group-6-production-board) |
 
 ## Who works on what
 
 | Member | Area |
 | --- | --- |
-| Tobi Akere | Team lead, API and authentication planning |
+| Tobi Akere | Team lead; team collaboration, requirements input, testing |
 | Brandon Clair | Frontend and UX, task workflow, accessibility, code review |
 | Sandesh Pariyar | Backend (Express and MongoDB), sign-up and email verification, chat attachments, tests, deployment prep |
-| Jordyn Binkley | Documentation, repository setup, requirements and acceptance testing |
+| Jordyn Binkley | Documentation, interface requirements, traceability, testing |
 
 ## Where things stand (December 7, 2026)
 

@@ -28,12 +28,12 @@ The 18 functional requirements are in section 4 of the SRS ([text export](refere
 
 | Member | Main responsibility | Reviews |
 | --- | --- | --- |
-| Tobi Akere | Team lead, API and auth planning, deployment decisions | Architecture |
+| Tobi Akere | Team lead; team collaboration, requirements input, testing | Requirements |
 | Brandon Clair | Frontend and UX, task workflow, accessibility | Pull requests, UX acceptance |
 | Sandesh Pariyar | Backend, database, sign-up and attachments, tests, deployment prep | Test coverage |
-| Jordyn Binkley | Documentation, requirements, acceptance testing | Requirements and release readiness |
+| Jordyn Binkley | Documentation, interface requirements, traceability, testing | Release readiness |
 
-Work happens on feature branches and goes into `main` through a reviewed pull request.
+Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.com/b/z3LbdeiB/group-6-production-board) in Trello. Code work happens on feature branches and goes into `main` through a reviewed pull request.
 
 ## Timeline so far
 
@@ -56,7 +56,7 @@ Work happens on feature branches and goes into `main` through a reviewed pull re
 | --- | --- | --- | --- |
 | P-01 | Scope, personas and user stories (SRS) | Team | Done |
 | P-02 | Repository, README and ignore rules | Jordyn, Sandesh | Done |
-| P-03 | Trello workflow and backlog | Tobi | Board link still needs adding to the information sheet |
+| P-03 | Trello board and assignments | Team | Done; board is public with assigned cards |
 | P-04 | Wireframes and UI design | Brandon | Done |
 | P-05 | Data model and API design | Sandesh | Done |
 | I-01 | App shell, navigation and responsive layout | Brandon | Done |
@@ -74,10 +74,10 @@ Work happens on feature branches and goes into `main` through a reviewed pull re
 | Q-02 | Keyboard, contrast and screen-reader audit | Brandon | In progress; keyboard and focus checked, full audit still to do |
 | Q-03 | Browser and phone-width acceptance testing | Sandesh, Brandon | Done locally ([acceptance-results.md](acceptance-results.md)) |
 | Q-04 | Security review: validation, authorization, secrets | Brandon, Sandesh | Done for current features (PRs #6 and #7) |
-| R-01 | Deployment setup and runbook | Sandesh, Tobi | Runbook written; deployment blocked on accounts ([deploy-prep.md](deploy-prep.md)) |
+| R-01 | Deployment setup and runbook | Sandesh | Runbook written; deployment blocked on accounts ([deploy-prep.md](deploy-prep.md)) |
 | R-02 | User guide, architecture notes and demo script | Jordyn | To do |
 | R-03 | Final acceptance test with the whole team | Team | To do |
-| R-04 | Release and smoke test | Tobi | To do |
+| R-04 | Release and smoke test | Team | To do |
 
 ## What's left
 
@@ -92,7 +92,7 @@ Work happens on feature branches and goes into `main` through a reviewed pull re
 | Risk | Likelihood / impact | What we're doing about it | Owner |
 | --- | --- | --- | --- |
 | Running out of time on the open R2 requirements | Medium / Medium | Agree on the smallest version of each, or defer it and say so in the final report | Team |
-| Deployment accounts not set up before the demo | Medium / High | Make sure the local demo works on its own; deployment is a bonus | Tobi, Sandesh |
+| Deployment accounts not set up before the demo | Medium / High | Make sure the local demo works on its own; deployment is a bonus | Sandesh |
 | A large pull request goes in without review | Medium / Medium | Every PR gets at least one reviewer before merge; CI must pass | Brandon |
 | Something breaks the night before the demo | Low / High | Run the README setup and demo script on a clean machine a few days early | Jordyn |
 | Team availability during finals | Medium / Medium | Post blockers in the group chat within a day and hand off work in writing | Tobi |
