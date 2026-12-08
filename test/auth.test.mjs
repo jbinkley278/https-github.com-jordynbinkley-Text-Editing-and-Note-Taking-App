@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { config, withServer } from "./helpers.mjs";
+import { config, cookieJar, withServer } from "./helpers.mjs";
 
 const uniqueEmail = () => `user_${Date.now()}_${Math.random().toString(16).slice(2)}@example.com`;
 
@@ -250,6 +250,11 @@ test("logout reports failure instead of success when the database is unavailable
     const logout = await request("/api/auth/logout", { method: "POST", body: {}, jar: replayJar });
     assert.equal(logout.status, 503, "must not claim the session was ended");
     assert.notEqual(logout.data.ok, true);
+    // This browser's cookie is still dropped so the device is signed out.
+    assert.equal(logout.data.cookieCleared, true);
+    const cleared = logout.response.headers.getSetCookie()
+      .some((raw) => raw.startsWith(`${config.sessionCookieName}=;`));
+    assert.ok(cleared, "expected the session cookie to be cleared");
 
     // Once the database is back the same session is still valid: nothing was half-cleared.
     const { validatedTestTarget } = await import("./helpers.mjs");
@@ -306,6 +311,97 @@ test("resend-code issues a new code after cooldown is cleared", async () => {
       body: { email, code: secondCode },
     });
     assert.equal(ok.status, 201);
+  });
+});
+
+test("re-registering someone else's pending email cannot activate it with the new password", async () => {
+  await withServer(async ({ request, emailAdapter, db }) => {
+    const email = uniqueEmail();
+    const victim = cookieJar();
+    const attacker = cookieJar();
+    const start = await request("/api/auth/register", {
+      method: "POST",
+      body: { name: "Victim", email, password: "victim-pass-1", turnstileToken: "t" },
+      jar: victim,
+    });
+    assert.equal(start.status, 200);
+
+    // Let the cooldown pass so the attacker's restart is accepted.
+    await db.collection("pending_registrations").updateOne(
+      { emailNormalized: email.toLowerCase() },
+      { $set: { resendAvailableAt: new Date(Date.now() - 1000) } },
+    );
+    const hijack = await request("/api/auth/register", {
+      method: "POST",
+      body: { name: "Attacker", email, password: "attacker-pass", turnstileToken: "t" },
+      jar: attacker,
+    });
+    assert.equal(hijack.status, 200);
+
+    // The victim enters the newest code from their inbox in their own browser.
+    const code = hijack.data.devCode ?? emailAdapter.sent.at(-1).code;
+    const verify = await request("/api/auth/verify-email", {
+      method: "POST",
+      body: { email, code },
+      jar: victim,
+    });
+    assert.equal(verify.status, 403);
+    assert.equal(victim.hasSession(), false);
+    assert.equal(await db.collection("users").countDocuments({ emailNormalized: email.toLowerCase() }), 0);
+
+    // A code entered without the starting browser's cookie is refused too.
+    const noCookie = await request("/api/auth/verify-email", {
+      method: "POST",
+      body: { email, code },
+      jar: cookieJar(),
+    });
+    assert.equal(noCookie.status, 403);
+  });
+});
+
+test("registering again inside the resend cooldown is refused", async () => {
+  await withServer(async ({ request, emailAdapter }) => {
+    const email = uniqueEmail();
+    const body = { name: "Again", email, password: "password123", turnstileToken: "t" };
+    assert.equal((await request("/api/auth/register", { method: "POST", body })).status, 200);
+    const again = await request("/api/auth/register", { method: "POST", body });
+    assert.equal(again.status, 429);
+    assert.ok(again.data.resendAvailableAt);
+    assert.equal(emailAdapter.sent.length, 1);
+  });
+});
+
+test("an expired code can be resent without registering again", async () => {
+  await withServer(async ({ request, db, emailAdapter, jar }) => {
+    const email = uniqueEmail();
+    const start = await request("/api/auth/register", {
+      method: "POST",
+      body: { name: "Slow User", email, password: "password123", turnstileToken: "t" },
+    });
+    assert.equal(start.status, 200);
+    const oldCode = start.data.devCode ?? emailAdapter.sent.at(-1).code;
+    await db.collection("pending_registrations").updateOne(
+      { emailNormalized: email.toLowerCase() },
+      { $set: { expiresAt: new Date(Date.now() - 1000), resendAvailableAt: new Date(Date.now() - 1000) } },
+    );
+
+    const expired = await request("/api/auth/verify-email", { method: "POST", body: { email, code: oldCode } });
+    assert.equal(expired.status, 410);
+
+    const resent = await request("/api/auth/resend-code", { method: "POST", body: { email } });
+    assert.equal(resent.status, 200, resent.data.error);
+    const newCode = resent.data.devCode ?? emailAdapter.sent.at(-1).code;
+    const ok = await request("/api/auth/verify-email", { method: "POST", body: { email, code: newCode } });
+    assert.equal(ok.status, 201);
+    assert.equal(jar.hasSession(), true);
+  });
+});
+
+test("pending sign-ups expire on purgeAt, not on the code expiry", async () => {
+  await withServer(async ({ db }) => {
+    const indexes = await db.collection("pending_registrations").indexes();
+    const ttl = indexes.filter((index) => index.expireAfterSeconds !== undefined);
+    assert.deepEqual(ttl.map((index) => Object.keys(index.key)), [["purgeAt"]]);
   });
 });
 

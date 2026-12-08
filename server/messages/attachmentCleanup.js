@@ -85,6 +85,8 @@ export async function cleanupExpiredStagedAttachments(db, {
     failed: [],
     /** Staged rows without an expiry cannot be judged; they are left alone. */
     stagedWithoutExpiry: 0,
+    /** Rows preserved by an earlier run; skipped so they do not block newer uploads. */
+    held: 0,
   };
 
   // Interrupted removals first: the row is already hidden, only bytes/row remain.
@@ -116,7 +118,13 @@ export async function cleanupExpiredStagedAttachments(db, {
   const remaining = Math.max(0, max - stuck.length);
   const expired = remaining
     ? await meta
-      .find({ status: STATUS_STAGED, expiresAt: { $lt: cutoff } })
+      .find({
+        status: STATUS_STAGED,
+        expiresAt: { $lt: cutoff },
+        // Rows already preserved stay put. Without this they are always the
+        // oldest, fill every run, and newer abandoned uploads are never reached.
+        cleanupHeldAt: { $exists: false },
+      })
       .sort({ expiresAt: 1 })
       .limit(remaining)
       .toArray()
@@ -138,6 +146,12 @@ export async function cleanupExpiredStagedAttachments(db, {
         messageId: String(referencing._id),
         size: row.size ?? 0,
       });
+      if (!dryRun) {
+        await meta.updateOne(
+          { _id: row._id, status: STATUS_STAGED },
+          { $set: { cleanupHeldAt: at, cleanupHoldReason: "referenced-by-message" } },
+        );
+      }
       continue;
     }
 
@@ -172,6 +186,10 @@ export async function cleanupExpiredStagedAttachments(db, {
     }
   }
 
+  report.held = await meta.countDocuments({
+    status: STATUS_STAGED,
+    cleanupHeldAt: { $exists: true },
+  });
   report.stagedWithoutExpiry = await meta.countDocuments({
     status: STATUS_STAGED,
     $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }],

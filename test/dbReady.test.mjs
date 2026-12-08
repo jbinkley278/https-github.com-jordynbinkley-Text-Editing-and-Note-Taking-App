@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
-import { validatedTestTarget } from "./helpers.mjs";
+import { cookieJar, validatedTestTarget } from "./helpers.mjs";
 import {
   becomeReady,
   checkDbHealth,
@@ -77,13 +77,19 @@ async function withEphemeralApp(run) {
   await once(server, "listening");
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
+  // Keeps cookies like a browser; sign-up verification is tied to one.
+  const jar = cookieJar();
 
   async function request(path, { method = "GET", body } = {}) {
     const response = await fetch(`${base}${path}`, {
       method,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+      headers: {
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(jar.header() ? { Cookie: jar.header() } : {}),
+      },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
+    jar.store(response);
     const text = await response.text();
     const data = text ? JSON.parse(text) : {};
     return { status: response.status, data };

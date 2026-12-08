@@ -39,7 +39,7 @@ Two independent passes. Both are bounded (default 200 items per pass, maximum 20
 Removes staged uploads whose `expiresAt` is more than a grace period (default 60 minutes) in the past, so a file is removed about two hours after an abandoned upload at the earliest.
 
 - Each row is claimed with one atomic update that restates the conditions (`staged`, still expired). An upload that was sent in a message in the meantime no longer matches and is skipped.
-- A staged row that a message already references is **preserved** and reported as `referenced-by-message`.
+- A staged row that a message already references is **preserved** and reported as `referenced-by-message`. A real cleanup run also marks it with `cleanupHeldAt`, so later runs skip it instead of examining it every time; the report's `held` count shows how many are waiting for someone to look at them.
 - Rows left in `purging` for more than a minute (an interrupted delete) are finished.
 
 ### Pass 2 — files with no metadata (off by default)

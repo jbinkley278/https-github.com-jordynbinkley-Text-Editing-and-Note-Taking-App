@@ -14,6 +14,8 @@ import { validateLogin, validateRegistration, validateVerificationCode } from ".
 import { getTurnstilePublicConfig, verifyTurnstileToken } from "./turnstile.js";
 import { createEmailAdapter, emailDeliveryConfigured } from "../email/adapter.js";
 import {
+  PENDING_REGISTRATION_COOKIE,
+  pendingRegistrationCookieOptions,
   resendPendingRegistrationCode,
   startPendingRegistration,
   verifyPendingRegistration,
@@ -105,7 +107,7 @@ export function createAuthRouter() {
       }
 
       const { name, email, emailNormalized, password } = parsed.value;
-      const result = await startPendingRegistration(db, {
+      const { payload, browserToken } = await startPendingRegistration(db, {
         name,
         email,
         emailNormalized,
@@ -113,8 +115,12 @@ export function createAuthRouter() {
         req,
         emailAdapter: getEmailAdapter(),
       });
-      return res.status(200).json(result);
+      res.cookie(PENDING_REGISTRATION_COOKIE, browserToken, pendingRegistrationCookieOptions());
+      return res.status(200).json(payload);
     } catch (error) {
+      if (error?.browserToken) {
+        res.cookie(PENDING_REGISTRATION_COOKIE, error.browserToken, pendingRegistrationCookieOptions());
+      }
       return handleAuthCatch(res, next, error);
     }
   });
@@ -139,8 +145,10 @@ export function createAuthRouter() {
       const { user } = await verifyPendingRegistration(db, {
         emailNormalized,
         code: codeParsed.value,
+        browserToken: req.cookies?.[PENDING_REGISTRATION_COOKIE],
         req,
       });
+      res.clearCookie(PENDING_REGISTRATION_COOKIE, { ...pendingRegistrationCookieOptions(), maxAge: 0 });
       const { token, expiresAt } = await createSession(db, user._id);
       res.cookie(config.sessionCookieName, token, sessionCookieOptions(expiresAt));
       return res.status(201).json({ user: publicUser(user) });
@@ -205,8 +213,17 @@ export function createAuthRouter() {
 
   router.post("/logout", async (req, res, next) => {
     try {
-      const db = dbOr503(res);
-      if (!db) return;
+      const db = getDb();
+      if (!db) {
+        // The session row cannot be deleted right now, but this browser can
+        // still drop its cookie so it is signed out on this device. The reply
+        // stays a 503 so the client can say the server did not confirm it.
+        res.clearCookie(config.sessionCookieName, clearSessionCookieOptions());
+        return res.status(503).json({
+          error: "Database unavailable. You were signed out on this device only.",
+          cookieCleared: true,
+        });
+      }
 
       const token = req.cookies?.[config.sessionCookieName];
       await destroySession(db, token);
