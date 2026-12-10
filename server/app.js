@@ -12,6 +12,10 @@ import { createTasksRouter } from "./tasks/routes.js";
 import { createMessagesRouter } from "./messages/routes.js";
 import { createAttachmentRouter } from "./messages/attachmentRoutes.js";
 import { createEventsRouter } from "./events/routes.js";
+import { createNotificationsRouter } from "./notifications/routes.js";
+import { createNotesRouter } from "./notes/routes.js";
+import { createFilesRouter } from "./files/routes.js";
+import { createFeedbackRouter } from "./feedback/routes.js";
 import { createOriginGuard, createProxyGate, noStore } from "./middleware/requestGuards.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -70,7 +74,7 @@ export function createApp() {
     res.json({
       name: "GroupFlow API",
       version: "0.1.0",
-      note: "Auth, groups, tasks, chat, calendar meetings, and contribution activity are persisted in MongoDB. Task due dates appear on the calendar from the tasks collection (not duplicated as events).",
+      note: "Auth, groups, tasks, chat, calendar meetings, notes, peer feedback, notifications, and contribution activity are persisted in MongoDB. Task due dates appear on the calendar from the tasks collection (not duplicated as events).",
     });
   });
 
@@ -81,6 +85,10 @@ export function createApp() {
   app.use("/api/groups/:groupId/attachments", createAttachmentRouter());
   app.use("/api/groups/:groupId/events", createEventsRouter());
   app.use("/api/groups/:groupId/activity", createActivityRouter());
+  app.use("/api/groups/:groupId/notifications", createNotificationsRouter());
+  app.use("/api/groups/:groupId/notes", createNotesRouter());
+  app.use("/api/groups/:groupId/files", createFilesRouter());
+  app.use("/api/groups/:groupId/feedback", createFeedbackRouter());
   app.use("/api/groups", createGroupsRouter());
 
   // The API only ever answers in JSON, including for paths that do not exist.

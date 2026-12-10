@@ -231,3 +231,48 @@ export function listActivity(groupId, { limit, actorId } = {}) {
 export function fetchActivitySummary(groupId) {
   return api(`/api/groups/${encodeURIComponent(groupId)}/activity/summary`);
 }
+
+const groupPath = (groupId, rest = "") => `/api/groups/${encodeURIComponent(groupId)}${rest}`;
+
+/** FR-11. `today` is the browser's local date (YYYY-MM-DD) so "due tomorrow" matches the user's day. */
+export function listNotifications(groupId, today) {
+  return api(groupPath(groupId, `/notifications?today=${encodeURIComponent(today)}`));
+}
+
+export function markNotificationsSeen(groupId) {
+  return api(groupPath(groupId, "/notifications/seen"), { method: "POST", body: {} });
+}
+
+/** FR-15 */
+export function listFiles(groupId) {
+  return api(groupPath(groupId, "/files"));
+}
+
+export function listNotes(groupId) {
+  return api(groupPath(groupId, "/notes"));
+}
+
+export function createNote(groupId, fields) {
+  return api(groupPath(groupId, "/notes"), { method: "POST", body: fields });
+}
+
+export function updateNote(groupId, noteId, fields) {
+  return api(groupPath(groupId, `/notes/${encodeURIComponent(noteId)}`), { method: "PATCH", body: fields });
+}
+
+export function deleteNote(groupId, noteId) {
+  return api(groupPath(groupId, `/notes/${encodeURIComponent(noteId)}`), { method: "DELETE" });
+}
+
+/** FR-16 */
+export function fetchFeedbackOverview(groupId) {
+  return api(groupPath(groupId, "/feedback"));
+}
+
+export function fetchMemberFeedback(groupId, memberId) {
+  return api(groupPath(groupId, `/feedback/${encodeURIComponent(memberId)}`));
+}
+
+export function saveFeedback(groupId, memberId, fields) {
+  return api(groupPath(groupId, `/feedback/${encodeURIComponent(memberId)}`), { method: "PUT", body: fields });
+}

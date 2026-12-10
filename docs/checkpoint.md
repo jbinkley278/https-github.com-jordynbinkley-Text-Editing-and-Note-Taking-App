@@ -50,7 +50,7 @@ Review the commit on `landing-vercel-integration` and decide the items above. Th
 
 ### State
 
-- 15 of 18 SRS requirements complete; FR-11 and FR-15 partial; FR-16 missing (all three R2). See `requirements-matrix.md` (draft).
+- 18 of 18 SRS requirements complete as of 2026-12-09 (FR-11, FR-15, FR-16 finished on `brandon/final-release`). See `requirements-matrix.md`.
 - `npm run test:safety` 10/10 · `npm run check` pass · `npm test` 149/149 (was 112 at the start of this pass).
 - Two-account browser walkthrough done locally. See `acceptance-results.md`.
 - Deployment is blocked. See `deploy-prep.md`.

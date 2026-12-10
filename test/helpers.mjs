@@ -44,6 +44,9 @@ const {
 } = await import("../server/messages/attachments.js");
 const { ensureEventIndexes } = await import("../server/events/service.js");
 const { ensureActivityIndexes } = await import("../server/activity/service.js");
+const { ensureNotificationIndexes } = await import("../server/notifications/service.js");
+const { ensureNoteIndexes } = await import("../server/notes/service.js");
+const { ensureFeedbackIndexes } = await import("../server/feedback/service.js");
 const { config } = await import("../server/config.js");
 const {
   resetEmailAdapterForTests,
@@ -66,6 +69,9 @@ async function ensureAllIndexes(db) {
   await ensureAttachmentIndexes(db);
   await ensureEventIndexes(db);
   await ensureActivityIndexes(db);
+  await ensureNotificationIndexes(db);
+  await ensureNoteIndexes(db);
+  await ensureFeedbackIndexes(db);
 }
 
 assert.equal(
@@ -120,6 +126,9 @@ export async function withServer(run) {
 
   // Cleanup is limited to the dedicated test database verified above.
   await db.collection("activity").deleteMany({});
+  await db.collection("notification_reads").deleteMany({});
+  await db.collection("notes").deleteMany({});
+  await db.collection("peer_feedback").deleteMany({});
   await db.collection("chat_read_positions").deleteMany({});
   await db.collection("events").deleteMany({});
   await db.collection("messages").deleteMany({});

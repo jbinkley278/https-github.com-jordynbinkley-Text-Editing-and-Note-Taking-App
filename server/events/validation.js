@@ -20,7 +20,7 @@ export function validateEventPayload(body, mode = "create") {
   if (mode === "create" || "date" in data) {
     const date = String(data.date ?? "").trim();
     if (!date) fields.date = "Date is required.";
-    else if (!DATE_RE.test(date)) fields.date = "Date must be YYYY-MM-DD.";
+    else if (!DATE_RE.test(date)) fields.date = "Choose a valid date.";
     else patch.date = date;
   }
 
@@ -40,7 +40,7 @@ export function validateEventPayload(body, mode = "create") {
   if (mode === "create" || "timeZone" in data || patch.startTime) {
     const timeZone = String(data.timeZone ?? "UTC").trim() || "UTC";
     if (timeZone.length > 64 || !TZ_RE.test(timeZone)) {
-      fields.timeZone = "Enter a valid IANA timezone (for example America/Chicago).";
+      fields.timeZone = "Choose a time zone from the list.";
     } else {
       patch.timeZone = timeZone;
     }

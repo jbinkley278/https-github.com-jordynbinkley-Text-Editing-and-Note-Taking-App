@@ -141,8 +141,11 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 | Tasks | Group-scoped board: create/edit/delete, status, assignee, priority, due date, subtasks; All / My tasks filter; edits send only the fields that changed | FR-05–FR-08, FR-17 |
 | Calendar | Month view: task due dates (date-only) + team meetings (MongoDB; optional time + IANA zone) | FR-09 |
 | Chat | Group messages in MongoDB; open chat polls ~every 3s | FR-10 |
-| Chat attachments | One file per message via GridFS (≤10 MB; JPEG/PNG/WebP/PDF/TXT/DOCX/XLSX/PPTX); authenticated download; delete by uploader or coordinator; abandoned uploads cleaned up | FR-15 (partial) |
-| Unread | Per-user read cursor; unread counts on dashboard / nav (not a notification center) | FR-04; FR-11 (partial) |
+| Chat attachments | One file per message via GridFS (≤10 MB; JPEG/PNG/WebP/PDF/TXT/DOCX/XLSX/PPTX); authenticated download; delete by uploader or coordinator; abandoned uploads cleaned up | FR-10, FR-15 |
+| Files & Notes | Every file shared in chat listed in one place, plus shared notes any member can write and edit | FR-15 |
+| Notifications | Bell and Notifications page: assignments, changes to your tasks, meetings, notes, your tasks due within two days; per-user "new" markers (in-app only) | FR-11 |
+| Peer feedback | Rate each teammate 1–5 on teamwork, communication, and meeting deadlines, with a comment; the person rated and the coordinator see anonymous averages | FR-16 |
+| Unread | Per-user read cursor; unread counts on dashboard / nav | FR-04, FR-11 |
 | Activity | Contribution feed/summary recorded after each change (best-effort; totals may under-count) | FR-13 |
 | Logout | Ends the server session; a failed logout is reported and does not pretend to sign out | FR-18 |
 | Profiles | Member profile views (no password hashes exposed) | FR-14 |
@@ -153,7 +156,7 @@ Both use `MONGODB_URI` and print the target host and database first. Add `-- --o
 
 ### Remaining blockers and limitations
 
-Requirement status is in the [requirements matrix](docs/requirements-matrix.md): 15 of 18 complete, FR-11 and FR-15 partial, FR-16 missing. It is a draft pending team confirmation.
+Requirement status is in the [requirements matrix](docs/requirements-matrix.md): all 18 complete locally (FR-11 in-app only). Changes made after the usability study are in [docs/usability-changes.md](docs/usability-changes.md).
 
 **Blocking deployment** (see [docs/deploy-prep.md](docs/deploy-prep.md)):
 
@@ -170,7 +173,7 @@ Requirement status is in the [requirements matrix](docs/requirements-matrix.md):
 
 - No malware scanning for chat attachments (type, size, and file-signature checks only), and no per-group storage quota.
 - No Google / OAuth sign-in. Invitation links are copied, not emailed. No email or push notifications.
-- No project files page or shared notes (FR-15), no peer feedback (FR-16), no text search.
+- No text search (the board has an All / My tasks filter). Notifications are in-app only.
 - Any group member can create, edit, assign, and delete tasks; there is no coordinator-only restriction and no member removal.
 - Chat and unread counts poll (about every 3 seconds); task and meeting lists refresh when a page is opened. No WebSockets.
 - Two people editing the **same field** of a task or meeting: the last save wins. A task's subtask list counts as one field.

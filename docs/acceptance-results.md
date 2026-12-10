@@ -109,3 +109,25 @@ These are developer checks. They are **not** the five human usability sessions t
 
 - On phone widths a signed-in page has two links named "Home" (top bar → landing page, tab bar → dashboard). The top-bar link has the accessible name "GroupFlow home page".
 - A signed-in visitor opening the bare address sees the landing page first.
+
+---
+
+# Final release walkthrough
+
+**Date:** 2026-12-09 · **Branch:** `brandon/final-release`
+
+Local only: the app on `localhost:3001` against a throwaway database (`groupflow_final`) seeded with four accounts and one group. Chrome driven by a script (puppeteer), desktop width 1440 px and phone width 390 px. `npm test`: 220 passing.
+
+| Area | Result | What was checked |
+| --- | --- | --- |
+| Notifications (FR-11) | Pass | Bell and sidebar badge showed 6 new items for a member. Opening Notifications listed them with "New" markers, the badge went to 0, and the markers stayed while the page was open. Own actions and other people's tasks were not listed. A task due tomorrow appeared under "Coming due". Outsider: 403. |
+| Shared notes (FR-15) | Pass | Created a note, edited its text (only the changed field was sent), empty title rejected with a message. Member cannot delete another member's note (403); coordinator can. |
+| Files list (FR-15) | Pass | A file shared in chat appears once with size, uploader, and time. An upload not yet sent is not listed. Outsider: 403. |
+| Peer feedback (FR-16) | Pass | Submitting with no ratings shows "Choose a rating for each question." Saved 4/4/4 with a comment; the button changed to "Update feedback" and the Peer Feedback page showed the teammate as "Rated". Self-rating refused. Comments carry no author. |
+| Meeting date (usability #1) | Pass | Empty or partial date shows the new message; no request is sent. |
+| Time zones (usability #3) | Pass | Created a 14:30 meeting in America/New_York; shown as "2:30 PM EST" beside "3:00 PM CST" for a Chicago meeting. |
+| Task dialog label (usability #5) | Pass | "Create task" for new, "Save changes" for existing. |
+| Sidebar highlight (usability #8) | Pass | Groups is highlighted on the Groups page. |
+| Sign-in destination (usability #9) | Pass | Sign-in with one group lands on that group's dashboard. |
+| Phone width | Pass | Files & Notes and Notifications at 390 px: no sideways scrolling. |
+| Console | Pass | No script errors. The only failed request was the expected 401 from the signed-out session check before login. |
