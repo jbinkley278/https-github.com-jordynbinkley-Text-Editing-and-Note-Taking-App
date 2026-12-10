@@ -49,6 +49,8 @@ Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.co
 | Oct 27 | First presentation and narrated demo video |
 | Nov 8 | Risk management document |
 | Dec 7 | Email-verified sign-up, chat attachments, reliability fixes and CI merged (PR #6); review fixes for sign-up security, logout and loading states (PR #7); landing page, slider-puzzle sign-up and Vercel deployment prep (PR #8) |
+| Dec 7 | Usability study with five participants |
+| Dec 9 | Notifications, Files & Notes, and peer feedback (FR-11, FR-15, FR-16) plus the nine usability fixes |
 
 ## Task status
 
