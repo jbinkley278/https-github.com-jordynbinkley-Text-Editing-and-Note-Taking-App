@@ -91,17 +91,21 @@
       <span class="group-name" id="group-name"></span>
       <span class="user-name" id="user-name" hidden></span>
       <a class="avatar" id="current-user" href="#/members" title="Your profile" hidden></a>
+      <a class="notif-link" id="notif-link" href="#/notifications" aria-label="Notifications" title="Notifications" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z" fill="currentColor"/></svg><span class="badge" id="notif-badge" hidden></span></a>
       <button type="button" class="btn-secondary logout-btn" id="logout-btn" hidden>Log out</button>
     </header>
 
     <div class="layout">
       <nav class="sidebar" aria-label="Main">
         <a href="#/dashboard" data-route="dashboard">Dashboard</a>
+        <a href="#/notifications" data-route="notifications">Notifications <span class="badge" id="notif-side-badge" hidden></span></a>
         <a href="#/tasks" data-route="tasks">Task Board</a>
         <a href="#/calendar" data-route="calendar">Calendar</a>
         <a href="#/chat" data-route="chat">Group Chat <span class="badge" id="chat-badge" hidden></span></a>
+        <a href="#/files" data-route="files">Files &amp; Notes</a>
         <a href="#/progress" data-route="progress">Progress</a>
         <a href="#/members" data-route="members">Members</a>
+        <a href="#/feedback" data-route="feedback">Peer Feedback</a>
         <a href="#/groups" data-route="groups">Groups</a>
         <a href="#/invite" data-route="invite">Invite</a>
       </nav>
@@ -165,7 +169,7 @@
           <button type="button" class="btn-danger" id="delete-task">Delete task</button>
           <span class="spacer"></span>
           <button type="button" class="btn-secondary" data-close>Cancel</button>
-          <button type="submit" class="btn-primary">Save changes</button>
+          <button type="submit" class="btn-primary" id="task-submit">Create task</button>
         </div>
       </form>
     </dialog>
@@ -178,20 +182,21 @@
         </label>
         <p class="field-error" data-error="title"></p>
         <label>Date
-          <input name="date" type="date" required />
+          <input name="date" type="date" required min="2000-01-01" max="2099-12-31" />
         </label>
+        <p class="muted small">Click the calendar icon to pick a date, or type it in the order shown.</p>
         <p class="field-error" data-error="date"></p>
         <div class="field-row">
           <label>Start time (optional)
             <input name="startTime" type="time" />
           </label>
           <label>Time zone
-            <input name="timeZone" maxlength="64" placeholder="America/Chicago" />
+            <select name="timeZone" id="event-timezone"></select>
           </label>
         </div>
         <p class="field-error" data-error="startTime"></p>
         <p class="field-error" data-error="timeZone"></p>
-        <p class="muted">Timed meetings show the stored time zone. Leave time empty for a date-only meeting.</p>
+        <p class="muted">Leave the time empty for an all-day meeting.</p>
         <label>Notes
           <textarea name="description" rows="2" maxlength="1000"></textarea>
         </label>
@@ -202,6 +207,28 @@
           <span class="spacer"></span>
           <button type="button" class="btn-secondary" data-close>Cancel</button>
           <button type="submit" class="btn-primary">Save meeting</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="note-dialog" aria-labelledby="note-dialog-title">
+      <form id="note-form" method="dialog" novalidate>
+        <h2 id="note-dialog-title">New note</h2>
+        <label>Title
+          <input name="title" maxlength="120" required />
+        </label>
+        <p class="field-error" data-error="title"></p>
+        <label>Note
+          <textarea name="body" rows="12" maxlength="20000" placeholder="Meeting minutes, the project outline, links everyone needs…"></textarea>
+        </label>
+        <p class="field-error" data-error="body"></p>
+        <p class="muted small" id="note-meta"></p>
+        <p class="form-error" id="note-form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn-danger" id="delete-note" hidden>Delete note</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn-secondary" data-close>Cancel</button>
+          <button type="submit" class="btn-primary" id="note-submit">Save note</button>
         </div>
       </form>
     </dialog>

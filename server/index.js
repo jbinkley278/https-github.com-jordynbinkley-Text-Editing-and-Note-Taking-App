@@ -12,6 +12,9 @@ import { ensureAttachmentIndexes } from "./messages/attachments.js";
 import { startAttachmentCleanupSchedule } from "./messages/attachmentCleanup.js";
 import { ensureEventIndexes } from "./events/service.js";
 import { ensureActivityIndexes } from "./activity/service.js";
+import { ensureNotificationIndexes } from "./notifications/service.js";
+import { ensureNoteIndexes } from "./notes/service.js";
+import { ensureFeedbackIndexes } from "./feedback/service.js";
 import { checkProductionConfig } from "./productionChecks.js";
 
 async function ensureAllIndexes(db) {
@@ -25,6 +28,9 @@ async function ensureAllIndexes(db) {
   await ensureAttachmentIndexes(db);
   await ensureEventIndexes(db);
   await ensureActivityIndexes(db);
+  await ensureNotificationIndexes(db);
+  await ensureNoteIndexes(db);
+  await ensureFeedbackIndexes(db);
 }
 
 async function start() {

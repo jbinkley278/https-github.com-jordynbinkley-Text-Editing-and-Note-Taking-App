@@ -2,7 +2,7 @@ import {
   STATUSES, STATUS_LABELS, itemsByDate, memberName, progress, toDateKey, upcoming,
 } from "./store.js";
 
-const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 export function initials(name) {
   return name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
@@ -13,7 +13,7 @@ export function shortDate(dateKey) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function timeAgo(iso) {
+export function timeAgo(iso) {
   const minutes = Math.round((Date.now() - new Date(iso)) / 60000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
@@ -21,9 +21,25 @@ function timeAgo(iso) {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** "15:00" in America/Chicago on 2026-12-10 → "3:00 PM CST". */
+export function formatMeetingTime(date, startTime, timeZone = "UTC") {
+  const [h, m] = String(startTime).split(":").map(Number);
+  const clock = `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  let zone = timeZone || "UTC";
+  try {
+    // Abbreviation as of that day (CST vs CDT), using midday UTC as the reference.
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
+      .formatToParts(new Date(`${date}T18:00:00Z`));
+    zone = parts.find((p) => p.type === "timeZoneName")?.value ?? zone;
+  } catch {
+    // Unknown zone names are shown as stored.
+  }
+  return `${clock} ${zone}`;
+}
+
 function formatEventWhen(item) {
-  if (item.startTime) return `${item.startTime} ${item.timeZone || "UTC"}`;
-  return "Date only (no time zone shift)";
+  if (item.startTime) return formatMeetingTime(item.date, item.startTime, item.timeZone);
+  return "All day";
 }
 
 function deadlineList(items) {
@@ -35,11 +51,11 @@ function deadlineList(items) {
     </li>`).join("")}</ul>`;
 }
 
-function loadingBlock(label = "Loading…") {
+export function loadingBlock(label = "Loading…") {
   return `<p class="muted loading-line" role="status">${esc(label)}</p>`;
 }
 
-function errorBlock(message) {
+export function errorBlock(message) {
   return `<div class="notice notice-error" role="alert"><strong>Could not load.</strong> ${esc(message)}</div>`;
 }
 
@@ -70,7 +86,9 @@ export function dashboardView(state, today, sessionUser, {
     throw new Error("dashboardView requires the authenticated user's name");
   }
   const mine = state.tasks.filter((t) => t.assignee === state.currentUserId && t.status !== "done");
-  const soonTasks = upcoming(state, today, 7).filter((item) => item.kind === "task");
+  const deadlineTasks = upcoming(state, today, 7).filter((item) => item.kind === "task");
+  const soonTasks = deadlineTasks.filter((item) => !item.overdue);
+  const overdueCount = deadlineTasks.length - soonTasks.length;
   const { percent } = progress(state);
   const recent = activity.slice(0, 12);
   let unreadLabel = "Unread messages";
@@ -90,18 +108,17 @@ export function dashboardView(state, today, sessionUser, {
     ${unreadError ? errorBlock(unreadError) : ""}
     <div class="stats">
       <a class="stat stat-blue" href="#/tasks"><strong>${tasksLoading ? "…" : mine.length}</strong><span>Your open tasks</span></a>
-      <a class="stat stat-yellow" href="#/calendar"><strong>${tasksLoading ? "…" : soonTasks.length}</strong><span>Tasks due this week</span></a>
+      <a class="stat stat-yellow" href="#/calendar"><strong>${tasksLoading ? "…" : soonTasks.length}</strong><span>Due in the next 7 days</span>${!tasksLoading && overdueCount ? `<span class="stat-note overdue">${overdueCount} overdue</span>` : ""}</a>
       <a class="stat stat-green" href="#/progress"><strong>${tasksLoading ? "…" : `${percent}%`}</strong><span>Group progress</span></a>
       <a class="stat stat-purple" href="#/chat"><strong>${esc(unreadDisplay)}</strong><span>${esc(unreadLabel)}</span></a>
     </div>
     <div class="two-col">
       <section class="card">
         <h2>Upcoming task deadlines</h2>
-        ${tasksLoading ? loadingBlock() : (tasksError ? `<p class="muted">Task deadlines unavailable.</p>` : deadlineList(soonTasks))}
+        ${tasksLoading ? loadingBlock() : (tasksError ? `<p class="muted">Task deadlines unavailable.</p>` : deadlineList(deadlineTasks))}
       </section>
       <section class="card">
         <h2>Recent activity</h2>
-        <p class="muted small">Tracking started with this feature — earlier work was not backfilled. Totals count recorded app actions, not effort or quality.</p>
         ${activityLoading ? loadingBlock("Loading activity…") : ""}
         ${activityError ? errorBlock(activityError) : ""}
         ${!activityLoading && !activityError ? activityList(recent, { empty: "No recorded activity yet for this group." }) : ""}
@@ -112,6 +129,8 @@ export function dashboardView(state, today, sessionUser, {
       <h2>Group actions</h2>
       <ul class="action-list">
         <li><a href="#/tasks">Open shared task board</a></li>
+        <li><a href="#/files">Files and shared notes</a></li>
+        <li><a href="#/feedback">Give peer feedback</a></li>
         <li><a href="#/members">View members</a></li>
         <li><a href="#/groups">Switch group</a></li>
         ${isCoordinator ? `<li><a href="#/invite">Create invitation link</a></li>` : `<li><a href="#/join">Join another group</a></li>`}
@@ -134,9 +153,11 @@ function taskCard(state, task, today) {
       </button>
       <div class="move-buttons">
         <button data-action="move" data-id="${task.id}" data-to="${STATUSES[index - 1] ?? ""}" ${index === 0 ? "disabled" : ""}
-          aria-label="Move ${esc(task.title)} to ${STATUS_LABELS[STATUSES[index - 1]] ?? ""}">←</button>
+          aria-label="${index === 0 ? `${esc(task.title)} is already in the first column` : `Move ${esc(task.title)} back to ${STATUS_LABELS[STATUSES[index - 1]]}`}"
+          title="${index === 0 ? "Already in the first column" : `Move to ${STATUS_LABELS[STATUSES[index - 1]]}`}">←</button>
         <button data-action="move" data-id="${task.id}" data-to="${STATUSES[index + 1] ?? ""}" ${index === STATUSES.length - 1 ? "disabled" : ""}
-          aria-label="Move ${esc(task.title)} to ${STATUS_LABELS[STATUSES[index + 1]] ?? ""}">→</button>
+          aria-label="${index === STATUSES.length - 1 ? `${esc(task.title)} is already done` : `Move ${esc(task.title)} to ${STATUS_LABELS[STATUSES[index + 1]]}`}"
+          title="${index === STATUSES.length - 1 ? "Already done" : `Move to ${STATUS_LABELS[STATUSES[index + 1]]}`}">→</button>
       </div>
     </li>`;
 }
@@ -154,7 +175,7 @@ export function boardView(state, today, filter, { loading = false, error = "" } 
       </label>
       <button class="btn-primary" data-action="new-task" ${loading || error ? "disabled" : ""}>+ Add task</button>
     </div>
-    <p class="muted">Shared group tasks from MongoDB.</p>
+    <p class="muted">Everyone in the group sees the same board. Drag a card or use the arrows to move it.</p>
     ${loading ? loadingBlock("Loading tasks…") : ""}
     ${error ? `${errorBlock(error)} <p><button type="button" class="btn-secondary" data-action="reload-tasks">Try again</button></p>` : ""}
     ${!loading && !error ? `
@@ -216,7 +237,7 @@ export function calendarView(state, today, year, month, {
       <h1>Calendar</h1>
       <button class="btn-primary" data-action="new-event" ${loading || error ? "disabled" : ""}>+ Meeting</button>
     </div>
-    <p class="muted">Task due dates come from shared tasks (date-only, no time-zone shift). Meetings are stored separately in MongoDB.</p>
+    <p class="muted">Task due dates appear here automatically. Add meetings with the + Meeting button.</p>
     ${loading ? loadingBlock("Loading calendar…") : ""}
     ${error ? `${errorBlock(error)} <p><button type="button" class="btn-secondary" data-action="reload-calendar">Try again</button></p>` : ""}
     ${!loading && !error ? `
@@ -237,7 +258,7 @@ export function calendarView(state, today, year, month, {
             <li>
               <span>
                 ${item.kind === "event" ? "📅 " : ""}${esc(item.title)}
-                ${item.kind === "event" ? `<br /><span class="muted">${esc(formatEventWhen(item))}</span>` : `<br /><span class="muted">Task deadline (date only)</span>`}
+                ${item.kind === "event" ? `<br /><span class="muted">${esc(formatEventWhen(item))}</span>` : `<br /><span class="muted">Task due date</span>`}
                 ${item.description ? `<br /><span class="muted">${esc(item.description)}</span>` : ""}
               </span>
               ${item.kind === "event"
@@ -284,7 +305,7 @@ function chatAttachmentBlock(message, groupId) {
     </div>`;
 }
 
-function formatBytes(size) {
+export function formatBytes(size) {
   const n = Number(size) || 0;
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -308,7 +329,7 @@ export function chatView(state, {
     : "";
   return `
     <h1>Group Chat</h1>
-    <p class="muted">Shared group messages from MongoDB. You can attach one file per message (max 10 MB). New messages appear automatically about every 3 seconds while this page is open.</p>
+    <p class="muted">Messages go to everyone in the group. You can attach one file per message (up to 10 MB); shared files also appear under <a href="#/files">Files &amp; Notes</a>.</p>
     ${loading ? loadingBlock("Loading messages…") : ""}
     ${error ? `${errorBlock(error)} <p><button type="button" class="btn-secondary" data-action="reload-messages">Try again</button></p>` : ""}
     ${!loading && !error && !messages.length ? `<p class="muted empty-chat">No messages yet. Say hello to your group.</p>` : ""}
@@ -359,10 +380,10 @@ export function progressView(state, {
   const measureNote = summary?.measureNote
     ?? "Totals count recorded GroupFlow actions. They are not a measure of effort, quality, or work done outside the app.";
   const trackedNote = summary?.trackedSinceNote
-    ?? "Activity tracking began with this feature. Older actions were not backfilled.";
+    ?? "Counting started when this feature was added.";
   return `
     <h1>Progress</h1>
-    <p class="muted">Task completion is calculated from shared MongoDB tasks. Contribution totals come from the activity log.</p>
+    <p class="muted">How much of the group's work is done, and who has been active in GroupFlow.</p>
     <section class="card">
       <h2>Overall completion</h2>
       ${tasksLoading ? loadingBlock("Loading tasks…") : ""}
@@ -412,14 +433,17 @@ export function groupMembersView(members, selectedId, {
   profileError = "",
   membersLoading = false,
   membersError = "",
+  feedbackHtml = "",
 } = {}) {
+  const coordinatorName = members.find((m) => m.role === "coordinator")?.name ?? "";
   if (!selectedId) {
     return `
       <div class="page-head">
         <h1>Members</h1>
         ${isCoordinator ? `<a class="btn-primary" href="#/invite">Invite member</a>` : ""}
       </div>
-      <p class="muted">${esc(groupName)} · actual membership from the server</p>
+      <p class="muted">${esc(groupName)}</p>
+      ${isCoordinator ? "" : `<p class="notice">Want to add a classmate? Only the Team Coordinator${coordinatorName ? ` (${esc(coordinatorName)})` : ""} can create invite links. Ask them for one, and your classmate can join from it.</p>`}
       ${membersLoading ? loadingBlock("Loading members…") : ""}
       ${membersError ? errorBlock(membersError) : ""}
       ${!membersLoading && !membersError ? (
@@ -497,7 +521,8 @@ export function groupMembersView(members, selectedId, {
     <section class="card">
       <h2>Recent activity</h2>
       ${activityList(profile.recentActivity ?? [], { empty: "No recorded activity for this member yet." })}
-    </section>`;
+    </section>
+    ${feedbackHtml}`;
 }
 
 /** Legacy localStorage demo members (unused while a MongoDB group is active). */
@@ -672,7 +697,7 @@ export function groupsHomeView(groups, { error = "" } = {}) {
       <h1>Your groups</h1>
       <a class="btn-primary" href="#/groups/new">Create group</a>
     </div>
-    <p class="muted">Choose a workspace, or join with an invitation code. New accounts are not added to the demo Group 6 roster.</p>
+    <p class="muted">Open a group's workspace, create a new group, or join one with an invite link from its Team Coordinator.</p>
     <p class="form-error" role="alert">${esc(error)}</p>
     ${groups.length ? `
       <ul class="group-list">
@@ -697,7 +722,7 @@ export function createGroupView({ error = "", fields = {}, values = {} } = {}) {
     <div class="auth-panel">
       <section class="card auth-card">
         <h1>Create a group</h1>
-        <p class="muted">You will be the Team Coordinator. No demo members or tasks are copied in.</p>
+        <p class="muted">You will be the group's Team Coordinator, so you can invite your classmates.</p>
         <p class="form-error" role="alert">${esc(error)}</p>
         <form id="create-group-form" novalidate>
           <label>Group name
@@ -722,7 +747,7 @@ export function joinGroupView({ error = "", fields = {}, values = {}, preview = 
     <div class="auth-panel">
       <section class="card auth-card">
         <h1>Join a group</h1>
-        <p class="muted">Paste an invitation code from a Team Coordinator. Email delivery is not used.</p>
+        <p class="muted">Paste the invite link or code your Team Coordinator sent you.</p>
         <p class="form-error" role="alert">${esc(error)}</p>
         ${preview ? `<p class="notice"><strong>${esc(preview.group.name)}</strong>${preview.alreadyMember ? " — you are already a member." : ""}</p>` : ""}
         <form id="join-group-form" novalidate>
@@ -748,7 +773,7 @@ export function inviteView({ group, invitation = null, error = "" } = {}) {
       <h1>Invite members</h1>
       <a class="btn-secondary" href="#/dashboard">Back to dashboard</a>
     </div>
-    <p class="muted">${esc(group.name)} · Team Coordinators can create a secure link or code. No email is sent.</p>
+    <p class="muted">${esc(group.name)} · Create a link, then send it to your classmates by text, email, or chat.</p>
     <p class="form-error" role="alert">${esc(error)}</p>
     <section class="card">
       <button type="button" class="btn-primary" data-action="create-invite">Generate invitation</button>
@@ -765,6 +790,6 @@ export function inviteView({ group, invitation = null, error = "" } = {}) {
             <button type="button" class="btn-secondary" data-action="copy-invite">Copy link</button>
             <button type="button" class="btn-danger" data-action="revoke-invite" data-id="${esc(invitation.id)}">Revoke invitation</button>
           </div>
-        </div>` : `<p class="muted">Generate a code, then share it out of band (chat, text, etc.).</p>`}
+        </div>` : `<p class="muted">Each link works for 7 days. You can revoke it any time.</p>`}
     </section>`;
 }

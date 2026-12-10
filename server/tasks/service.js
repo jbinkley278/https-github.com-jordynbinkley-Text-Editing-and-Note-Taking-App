@@ -110,7 +110,10 @@ export async function createTask(db, groupIdRaw, user, fields) {
     entityType: "task",
     entityId: task._id,
     entityTitle: task.title,
-    metadata: { status: task.status },
+    metadata: {
+      status: task.status,
+      assigneeId: task.assigneeId ? String(task.assigneeId) : null,
+    },
   });
   return publicTask(task);
 }

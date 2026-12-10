@@ -49,6 +49,8 @@ Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.co
 | Oct 27 | First presentation and narrated demo video |
 | Nov 8 | Risk management document |
 | Dec 7 | Email-verified sign-up, chat attachments, reliability fixes and CI merged (PR #6); review fixes for sign-up security, logout and loading states (PR #7); landing page, slider-puzzle sign-up and Vercel deployment prep (PR #8) |
+| Dec 7 | Usability study with five participants |
+| Dec 9 | Notifications, Files & Notes, and peer feedback (FR-11, FR-15, FR-16) plus the nine usability fixes |
 
 ## Task status
 
@@ -67,9 +69,10 @@ Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.co
 | I-06 | Connect the UI to the API, plus error and offline states | Brandon, Sandesh | Done |
 | I-07 | Groups, invite links and roles | Sandesh | Done |
 | I-08 | Chat file attachments | Sandesh | Done |
-| I-09 | Notifications beyond in-app badges (FR-11) | Team | Partial |
-| I-10 | Central files page or shared notes (FR-15) | Team | Partial |
-| I-11 | Peer feedback (FR-16) | Team | Not started |
+| I-09 | Notifications page and bell (FR-11) | Brandon | Done |
+| I-10 | Files & Notes page (FR-15) | Brandon | Done |
+| I-11 | Peer feedback (FR-16) | Brandon | Done |
+| Q-05 | Usability study and fixes from it | Jordyn, Brandon | Done ([usability-changes.md](usability-changes.md)) |
 | Q-01 | Unit and integration tests, plus CI | Sandesh | Done |
 | Q-02 | Keyboard, contrast and screen-reader audit | Brandon | In progress; keyboard and focus checked, full audit still to do |
 | Q-03 | Browser and phone-width acceptance testing | Sandesh, Brandon | Done locally ([acceptance-results.md](acceptance-results.md)) |
@@ -81,7 +84,7 @@ Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.co
 
 ## What's left
 
-1. **Decide the three open requirements.** Is the in-app unread badge and activity feed enough for FR-11? Is a Files page listing chat attachments enough for FR-15? Do we build peer feedback (FR-16) or list it as future work? All three are "should" or second-release items in the SRS.
+1. ~~Decide the three open requirements.~~ Done on 2026-12-09: FR-11, FR-15, and FR-16 were built (see the [requirements matrix](requirements-matrix.md)).
 2. **Finish the accessibility audit** (Q-02).
 3. **Decide on deployment.** If the final demo needs a live site, someone has to set up hosting, a MongoDB database, an email sending domain and Turnstile keys. Steps are in [deployment-runbook.md](deployment-runbook.md). If we demo locally, this can be skipped.
 4. **Final docs and demo:** user guide, demo script, and a last run-through on a clean machine using the README.
@@ -103,7 +106,7 @@ Day-to-day tasks are tracked on the [Group 6 Production Board](https://trello.co
 - [x] Automated tests pass in CI on `main`
 - [x] Two-account browser walkthrough done locally
 - [x] Secrets kept out of the repo (`.env` is ignored; `.env.example` documents each setting)
-- [ ] Decision recorded for FR-11, FR-15 and FR-16
+- [x] Decision recorded for FR-11, FR-15 and FR-16 (all three built)
 - [ ] Accessibility audit finished
 - [ ] README setup tested on a clean machine
 - [ ] Demo script and user guide written

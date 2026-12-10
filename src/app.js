@@ -33,7 +33,18 @@ import {
   uploadAttachment,
   verifyEmail,
   verifyPuzzleAttempt,
+  listNotifications,
+  markNotificationsSeen,
+  listFiles,
+  listNotes,
+  createNote as createNoteRequest,
+  updateNote as updateNoteRequest,
+  deleteNote as deleteNoteRequest,
+  fetchFeedbackOverview,
+  fetchMemberFeedback,
+  saveFeedback as saveFeedbackRequest,
 } from "./api.js";
+import { feedbackView, filesView, memberFeedbackCard, notificationsView } from "./collabViews.js";
 import {
   ACTIVE_GROUP_KEY,
   emptyWorkspaceState, toDateKey, validateTask,
@@ -68,6 +79,9 @@ const CHAT_POLL_MS = 3000;
 const UNREAD_POLL_MS = CHAT_POLL_MS;
 /** Debounce viewport → read-cursor POSTs while scrolling. */
 const MARK_READ_DEBOUNCE_MS = 120;
+/** Notifications are checked on every 5th unread poll (about every 15 seconds). */
+const NOTIF_POLL_EVERY = 5;
+let notifPollTick = 0;
 
 const tasksLoadGate = createGenerationGate();
 const messagesLoadGate = createGenerationGate();
@@ -75,6 +89,9 @@ const eventsLoadGate = createGenerationGate();
 const activityLoadGate = createGenerationGate();
 const unreadLoadGate = createGenerationGate();
 const profileLoadGate = createGenerationGate();
+const notificationsLoadGate = createGenerationGate();
+const filesLoadGate = createGenerationGate();
+const feedbackLoadGate = createGenerationGate();
 const groupSelectGate = createGenerationGate();
 /** A slow poll must finish (or fail) before the next tick starts another one. */
 let chatPollInFlight = false;
@@ -91,6 +108,11 @@ const logoutButton = document.querySelector("#logout-btn");
 const userNameEl = document.querySelector("#user-name");
 const avatar = document.querySelector("#current-user");
 const groupNameEl = document.querySelector("#group-name");
+const notifLink = document.querySelector("#notif-link");
+const noteDialog = document.querySelector("#note-dialog");
+const noteForm = document.querySelector("#note-form");
+/** Last group opened in this browser, so the next sign-in goes straight to its dashboard. */
+const LAST_GROUP_KEY = "gf.lastGroupId";
 
 /** @type {{ id: string, name: string, email: string } | null} */
 let sessionUser = null;
@@ -154,6 +176,32 @@ let selectedDate = toDateKey(new Date());
 let editingEventId = null;
 /** @type {Array<{ id?: string, title: string, done: boolean }>} */
 let draftSubtasks = [];
+/** FR-11 notifications for the open group. */
+let notifications = null;
+let notificationsLoading = false;
+let notificationsError = "";
+let notifPollInFlight = false;
+/** Items that were new when the list was opened; they stay highlighted while it is open. */
+let notificationsHighlight = new Set();
+/** FR-15 shared files and notes. */
+let groupFiles = [];
+let groupNotes = [];
+let filesLoading = false;
+let notesLoading = false;
+let filesError = "";
+let notesError = "";
+let editingNoteId = null;
+/** FR-16 peer feedback: overview page and the profile currently open. */
+let feedbackOverview = null;
+let feedbackLoading = false;
+let feedbackError = "";
+let memberFeedback = null;
+let memberFeedbackFor = null;
+let memberFeedbackLoading = false;
+let memberFeedbackError = "";
+let feedbackSaving = false;
+let feedbackFormError = "";
+let feedbackFieldErrors = {};
 
 let editingId = null;
 /** Task / meeting exactly as shown when its dialog opened (base for minimal PATCH bodies). */
@@ -358,6 +406,7 @@ function suspendWorkspaceForLanding() {
   disposePuzzle();
   if (taskDialog.open) taskDialog.close();
   if (eventDialog.open) eventDialog.close();
+  if (noteDialog.open) noteDialog.close();
 }
 
 /** Leaving the landing page for a workspace view: resume what was paused, once. */
@@ -417,7 +466,31 @@ function clearGroupState() {
   editingId = null;
   sessionStorage.removeItem(ACTIVE_GROUP_KEY);
   groupNameEl.textContent = "";
+  notificationsLoadGate.invalidate();
+  filesLoadGate.invalidate();
+  feedbackLoadGate.invalidate();
+  notifications = null;
+  notificationsLoading = false;
+  notificationsError = "";
+  groupFiles = [];
+  groupNotes = [];
+  filesLoading = false;
+  notesLoading = false;
+  filesError = "";
+  notesError = "";
+  editingNoteId = null;
+  feedbackOverview = null;
+  feedbackLoading = false;
+  feedbackError = "";
+  memberFeedback = null;
+  memberFeedbackFor = null;
+  memberFeedbackLoading = false;
+  memberFeedbackError = "";
+  feedbackSaving = false;
+  feedbackFormError = "";
+  feedbackFieldErrors = {};
   updateChatBadge();
+  updateNotificationBadge();
 }
 
 function applyWorkspaceState() {
@@ -729,7 +802,17 @@ function startUnreadPolling() {
       return;
     }
     // Chat view refreshes unread via mark-after-display; still poll when not in chat.
-    if (currentRoute().page === "chat" && document.visibilityState === "visible") return;
+    if (currentRoute().page === "chat" && document.visibilityState === "visible") {
+      notifPollTick = (notifPollTick + 1) % NOTIF_POLL_EVERY;
+      return;
+    }
+    notifPollTick = (notifPollTick + 1) % NOTIF_POLL_EVERY;
+    if (notifPollTick === 0 && !notifPollInFlight) {
+      notifPollInFlight = true;
+      loadNotifications({ quiet: true })
+        .catch(() => {})
+        .finally(() => { notifPollInFlight = false; });
+    }
     if (unreadPollInFlight) return;
     unreadPollInFlight = true;
     loadUnread({ quiet: true })
@@ -762,6 +845,125 @@ async function loadEvents({ quiet = false, keepOnError = false } = {}) {
   return result;
 }
 
+function updateNotificationBadge() {
+  const count = notifications?.newCount ?? 0;
+  for (const badge of [document.querySelector("#notif-badge"), document.querySelector("#notif-side-badge")]) {
+    if (!badge) continue;
+    badge.hidden = !count;
+    badge.textContent = count ? String(count) : "";
+  }
+  notifLink?.setAttribute("aria-label", count ? `Notifications, ${count} new` : "Notifications");
+}
+
+async function loadNotifications({ quiet = false } = {}) {
+  if (!activeGroup) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = notificationsLoadGate.begin();
+  if (!quiet) {
+    notificationsLoading = true;
+    notificationsError = "";
+  }
+  const result = await listNotifications(groupId, today());
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) return { ok: false, stale: true };
+  notificationsLoading = false;
+  if (!result.ok) {
+    if (!quiet) notificationsError = result.data.error ?? "Could not load notifications.";
+    return result;
+  }
+  const before = JSON.stringify(notifications);
+  notifications = result.data;
+  notificationsError = "";
+  updateNotificationBadge();
+  if (quiet && before !== JSON.stringify(notifications)) {
+    const page = currentRoute().page;
+    if (page === "notifications" && !anyDialogOpen()) renderApp({ focus: false });
+  }
+  return result;
+}
+
+/** Opening the list marks everything in it as seen (the "New" highlights stay until the next visit). */
+async function markNotificationsSeenNow() {
+  if (!activeGroup || !notifications?.newCount) return;
+  const groupId = activeGroup.id;
+  const result = await markNotificationsSeen(groupId);
+  if (!result.ok || activeGroup?.id !== groupId) return;
+  notifications = { ...notifications, newCount: 0 };
+  updateNotificationBadge();
+}
+
+async function loadFilesAndNotes({ quiet = false } = {}) {
+  if (!activeGroup) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = filesLoadGate.begin();
+  if (!quiet) {
+    filesLoading = true;
+    notesLoading = true;
+    filesError = "";
+    notesError = "";
+  }
+  const [filesResult, notesResult] = await Promise.all([listFiles(groupId), listNotes(groupId)]);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) return { ok: false, stale: true };
+  filesLoading = false;
+  notesLoading = false;
+  if (filesResult.ok) {
+    groupFiles = filesResult.data.files ?? [];
+    filesError = "";
+  } else if (!quiet) {
+    filesError = filesResult.data.error ?? "Could not load files.";
+  }
+  if (notesResult.ok) {
+    groupNotes = notesResult.data.notes ?? [];
+    notesError = "";
+  } else if (!quiet) {
+    notesError = notesResult.data.error ?? "Could not load notes.";
+  }
+  return { ok: filesResult.ok && notesResult.ok };
+}
+
+async function loadFeedbackOverview({ quiet = false } = {}) {
+  if (!activeGroup) return { ok: false };
+  const groupId = activeGroup.id;
+  const scope = feedbackLoadGate.begin();
+  if (!quiet) {
+    feedbackLoading = true;
+    feedbackError = "";
+  }
+  const result = await fetchFeedbackOverview(groupId);
+  if (!scope.isCurrent() || activeGroup?.id !== groupId) return { ok: false, stale: true };
+  feedbackLoading = false;
+  if (!result.ok) {
+    if (!quiet) feedbackError = result.data.error ?? "Could not load feedback.";
+    return result;
+  }
+  feedbackOverview = result.data;
+  feedbackError = "";
+  return result;
+}
+
+async function loadMemberFeedback(memberId) {
+  if (!activeGroup) return { ok: false };
+  const groupId = activeGroup.id;
+  memberFeedbackFor = memberId;
+  memberFeedbackLoading = true;
+  memberFeedbackError = "";
+  feedbackFormError = "";
+  feedbackFieldErrors = {};
+  const result = await fetchMemberFeedback(groupId, memberId);
+  if (activeGroup?.id !== groupId || memberFeedbackFor !== memberId) return { ok: false, stale: true };
+  memberFeedbackLoading = false;
+  if (!result.ok) {
+    memberFeedback = null;
+    memberFeedbackError = result.data.error ?? "Could not load feedback.";
+    return result;
+  }
+  memberFeedback = result.data;
+  return result;
+}
+
+function anyDialogOpen() {
+  return taskDialog.open || eventDialog.open || noteDialog.open;
+}
+
 async function loadCalendarData() {
   await Promise.all([loadTasks({ quiet: true }), loadEvents()]);
 }
@@ -788,6 +990,9 @@ function sharedDataSignature() {
     activityFeed.length,
     groupMembers.map((m) => m.id),
     unreadCount,
+    groupFiles.map((f) => f.id),
+    groupNotes.map((n) => `${n.id}:${n.updatedAt}`),
+    feedbackOverview?.givenCount ?? null,
     tasksError,
     eventsError,
     activityError,
@@ -811,6 +1016,9 @@ async function refreshRouteData(page) {
     calendar: () => [loadTasks(background), loadEvents(background)],
     progress: () => [loadTasks(background), loadActivity(background)],
     members: () => [],
+    notifications: () => [loadNotifications({ quiet: true })],
+    files: () => [loadFilesAndNotes({ quiet: true })],
+    feedback: () => [loadFeedbackOverview({ quiet: true })],
   };
   const load = loaders[page];
   if (!load) return;
@@ -820,7 +1028,7 @@ async function refreshRouteData(page) {
   if (activeGroup?.id !== groupId || currentRoute().page !== page) return;
   if (sharedDataSignature() === before) return;
   // Never repaint underneath an open edit dialog.
-  if (taskDialog.open || eventDialog.open) return;
+  if (anyDialogOpen()) return;
   renderApp({ focus: false });
 }
 
@@ -833,16 +1041,18 @@ function setChromeForAuth(user) {
     userNameEl.textContent = user.name;
     userNameEl.hidden = false;
     avatar.textContent = initials(user.name);
-    avatar.href = "#/members";
+    avatar.href = `#/members/${encodeURIComponent(user.id)}`;
     avatar.setAttribute("aria-label", `Your profile (${user.name})`);
     avatar.hidden = false;
     logoutButton.hidden = false;
+    notifLink.hidden = false;
     groupNameEl.textContent = activeGroup?.name ?? "";
   } else {
     userNameEl.textContent = "";
     userNameEl.hidden = true;
     avatar.hidden = true;
     logoutButton.hidden = true;
+    notifLink.hidden = true;
     clearGroupState();
   }
 }
@@ -896,6 +1106,7 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   profileLoadGate.invalidate();
   activeGroup = detail.data.group;
   sessionStorage.setItem(ACTIVE_GROUP_KEY, activeGroup.id);
+  try { localStorage.setItem(LAST_GROUP_KEY, activeGroup.id); } catch { /* storage may be off */ }
   latestInvite = null;
   boardFilter = "all";
   tasksError = "";
@@ -919,8 +1130,32 @@ async function selectGroup(groupId, { navigate = true } = {}) {
   membersError = "";
   editingEventId = null;
   selectedDate = today();
+  notificationsLoadGate.invalidate();
+  filesLoadGate.invalidate();
+  feedbackLoadGate.invalidate();
+  notifications = null;
+  notificationsLoading = false;
+  notificationsError = "";
+  groupFiles = [];
+  groupNotes = [];
+  filesLoading = false;
+  notesLoading = false;
+  filesError = "";
+  notesError = "";
+  editingNoteId = null;
+  feedbackOverview = null;
+  feedbackLoading = false;
+  feedbackError = "";
+  memberFeedback = null;
+  memberFeedbackFor = null;
+  memberFeedbackLoading = false;
+  memberFeedbackError = "";
+  feedbackSaving = false;
+  feedbackFormError = "";
+  feedbackFieldErrors = {};
   applyWorkspaceState();
   updateChatBadge();
+  updateNotificationBadge();
   membersLoading = true;
   const membersResult = await fetchGroupMembers(groupId);
   if (!scope.isCurrent()) return stale;
@@ -940,6 +1175,7 @@ async function selectGroup(groupId, { navigate = true } = {}) {
     loadEvents(),
     loadActivity(),
     loadUnread(),
+    loadNotifications(),
   ]);
   if (!scope.isCurrent()) return stale;
   groupDataLoadedAt = Date.now();
@@ -951,7 +1187,16 @@ async function selectGroup(groupId, { navigate = true } = {}) {
 }
 
 async function restoreActiveGroup() {
-  const saved = sessionStorage.getItem(ACTIVE_GROUP_KEY);
+  let last = null;
+  try { last = localStorage.getItem(LAST_GROUP_KEY); } catch { /* storage may be off */ }
+  // This tab's group first, then the group last opened in this browser, then
+  // the only group the user belongs to. Each must still be one of their groups.
+  const candidates = [
+    sessionStorage.getItem(ACTIVE_GROUP_KEY),
+    groupsCache.some((g) => g.id === last) ? last : null,
+    groupsCache.length === 1 ? groupsCache[0].id : null,
+  ].filter(Boolean);
+  const saved = candidates[0];
   if (!saved) return;
   const result = await selectGroup(saved, { navigate: false });
   if (!result.ok && !result.stale) clearGroupState();
@@ -1083,6 +1328,16 @@ function renderInvite(extras = {}) {
   main.focus({ preventScroll: true });
 }
 
+/** Highlight the current page in the sidebar and tab bar (every route, including Groups and Join). */
+function updateNavCurrent(page) {
+  const isCoordinator = activeGroup?.role === "coordinator";
+  document.querySelectorAll("[data-route]").forEach((link) => {
+    if (link.dataset.route === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+    if (link.dataset.route === "invite") link.hidden = !isCoordinator;
+  });
+}
+
 function renderApp({ focus = false } = {}) {
   if (!activeGroup || !state) return;
   const { page, param } = currentRoute();
@@ -1146,21 +1401,44 @@ function renderApp({ focus = false } = {}) {
       profileError,
       membersLoading,
       membersError,
+      feedbackHtml: param && memberFeedbackFor === param
+        ? memberFeedbackCard({
+          memberName: (memberProfile?.name ?? "").split(/\s+/)[0] || "this member",
+          data: memberFeedback,
+          loading: memberFeedbackLoading,
+          error: memberFeedbackError,
+          saving: feedbackSaving,
+          formError: feedbackFormError,
+          fields: feedbackFieldErrors,
+        })
+        : "",
     }),
+    notifications: () => notificationsView({
+      data: notifications,
+      highlight: notificationsHighlight,
+      loading: notificationsLoading,
+      error: notificationsError,
+      unreadCount,
+    }),
+    files: () => filesView({
+      groupId: activeGroup.id,
+      files: groupFiles,
+      notes: groupNotes,
+      filesLoading,
+      notesLoading,
+      filesError,
+      notesError,
+    }),
+    feedback: () => feedbackView({ data: feedbackOverview, loading: feedbackLoading, error: feedbackError }),
     invite: () => inviteView({ group: activeGroup, invitation: latestInvite }),
   };
 
   main.innerHTML = (views[page] ?? notFoundView)();
 
-  document.querySelectorAll("[data-route]").forEach((link) => {
-    if (link.dataset.route === page) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-    if (link.dataset.route === "invite") {
-      link.hidden = !isCoordinator;
-    }
-  });
+  updateNavCurrent(page);
 
   updateChatBadge();
+  updateNotificationBadge();
 
   if (page === "chat") {
     const list = document.querySelector("#messages");
@@ -1263,6 +1541,7 @@ async function render({ focus = false } = {}) {
     return;
   }
 
+  updateNavCurrent(route.page);
   if (route.page === "groups" && route.param === "new") {
     renderCreateGroup();
     return;
@@ -1273,6 +1552,40 @@ async function render({ focus = false } = {}) {
   }
   if (route.page === "join") {
     await renderJoin(route.param ?? "");
+    return;
+  }
+  if (route.page === "notifications") {
+    if (!notifications) await loadNotifications();
+    if (currentRoute().page !== "notifications") return;
+    notificationsHighlight = new Set([...(notifications?.items ?? []), ...(notifications?.deadlines ?? [])]
+      .filter((n) => n.isNew)
+      .map((n) => n.id));
+    renderApp({ focus });
+    await markNotificationsSeenNow();
+    return;
+  }
+  if (route.page === "files") {
+    const first = !groupFiles.length && !groupNotes.length && !filesError && !notesError;
+    if (first) {
+      filesLoading = true;
+      notesLoading = true;
+      renderApp({ focus });
+      await loadFilesAndNotes();
+      if (currentRoute().page === "files") renderApp({ focus: false });
+      return;
+    }
+    renderApp({ focus });
+    return;
+  }
+  if (route.page === "feedback") {
+    if (!feedbackOverview) {
+      feedbackLoading = true;
+      renderApp({ focus });
+      await loadFeedbackOverview();
+      if (currentRoute().page === "feedback") renderApp({ focus: false });
+      return;
+    }
+    renderApp({ focus });
     return;
   }
   if (route.page === "invite") {
@@ -1292,7 +1605,7 @@ async function render({ focus = false } = {}) {
       profileError = "";
       memberProfile = null;
       renderApp({ focus });
-      await loadMemberProfile(route.param);
+      await Promise.all([loadMemberProfile(route.param), loadMemberFeedback(route.param)]);
       const still = currentRoute();
       if (still.page === "members" && still.param === route.param) {
         renderApp({ focus: false });
@@ -1609,6 +1922,7 @@ function openTaskDialog(id = null) {
   taskForm.reset();
   fillAssignees(task ? task.assignee : sessionUser?.id);
   document.querySelector("#task-dialog-title").textContent = task ? "Task detail" : "New task";
+  document.querySelector("#task-submit").textContent = task ? "Save changes" : "Create task";
   document.querySelector("#delete-task").hidden = !task;
   draftSubtasks = task?.subtasks ? task.subtasks.map((s) => ({ ...s })) : [];
   if (task) {
@@ -1735,6 +2049,33 @@ function clearEventFormErrors() {
   if (formError) formError.textContent = "";
 }
 
+const COMMON_TIME_ZONES = [
+  "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
+  "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "UTC",
+  "Europe/London", "Europe/Berlin", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Tokyo",
+];
+
+function timeZoneLabel(zone) {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
+      .formatToParts(new Date())
+      .find((p) => p.type === "timeZoneName")?.value;
+    const city = zone.split("/").pop().replace(/_/g, " ");
+    return name && zone !== "UTC" ? `${name} (${city})` : zone;
+  } catch {
+    return zone;
+  }
+}
+
+function fillTimeZones(selected) {
+  const select = eventForm.elements.timeZone;
+  const zones = [...new Set([browserTimeZone(), ...COMMON_TIME_ZONES, selected].filter(Boolean))];
+  select.innerHTML = zones
+    .map((zone) => `<option value="${escAttr(zone)}">${escAttr(timeZoneLabel(zone))}</option>`)
+    .join("");
+  select.value = selected;
+}
+
 function openEventDialog(id = null) {
   if (!activeGroup || eventsError) {
     showToast(eventsError || "Meetings are unavailable right now");
@@ -1750,7 +2091,7 @@ function openEventDialog(id = null) {
   eventForm.elements.title.value = existing?.title ?? "";
   eventForm.elements.date.value = existing?.date ?? selectedDate ?? today();
   eventForm.elements.startTime.value = existing?.startTime ?? "";
-  eventForm.elements.timeZone.value = existing?.timeZone ?? browserTimeZone();
+  fillTimeZones(existing?.timeZone ?? browserTimeZone());
   eventForm.elements.description.value = existing?.description ?? "";
   eventDialog.showModal();
   eventForm.elements.title.focus();
@@ -1761,6 +2102,14 @@ eventForm.addEventListener("submit", async (event) => {
   if (!state || !activeGroup) return;
   const fields = Object.fromEntries(new FormData(eventForm));
   clearEventFormErrors();
+  // A partly typed or impossible date leaves the date box empty or out of range.
+  if (!fields.date || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || eventForm.elements.date.validity.rangeOverflow || eventForm.elements.date.validity.rangeUnderflow) {
+    const slot = eventForm.querySelector('[data-error="date"]');
+    if (slot) slot.textContent = "That date isn't complete. Click the calendar icon to choose it, or type month, day, and a 4-digit year.";
+    eventForm.elements.date.setAttribute("aria-invalid", "true");
+    eventForm.elements.date.focus();
+    return;
+  }
   const payload = {
     title: fields.title,
     date: fields.date,
@@ -1832,6 +2181,140 @@ document.querySelector("#delete-event").addEventListener("click", async () => {
 document.querySelectorAll("[data-close]").forEach((button) => {
   button.addEventListener("click", () => button.closest("dialog").close());
 });
+
+function openNoteDialog(id = null) {
+  if (!activeGroup) return;
+  const note = groupNotes.find((n) => n.id === id) ?? null;
+  editingNoteId = note?.id ?? null;
+  noteForm.reset();
+  noteForm.querySelectorAll(".field-error").forEach((el) => { el.textContent = ""; });
+  noteForm.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+  document.querySelector("#note-form-error").textContent = "";
+  document.querySelector("#note-dialog-title").textContent = note ? "Edit note" : "New note";
+  document.querySelector("#delete-note").hidden = !note?.canDelete;
+  document.querySelector("#note-meta").textContent = note
+    ? `Created by ${note.createdByName}. Last edited by ${note.updatedByName}, ${new Date(note.updatedAt).toLocaleString()}.`
+    : "Everyone in the group can read and edit notes.";
+  noteForm.elements.title.value = note?.title ?? "";
+  noteForm.elements.body.value = note?.body ?? "";
+  noteDialog.showModal();
+  (note ? noteForm.elements.body : noteForm.elements.title).focus();
+}
+
+noteForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!activeGroup) return;
+  const original = groupNotes.find((n) => n.id === editingNoteId) ?? null;
+  const title = noteForm.elements.title.value.trim();
+  const body = noteForm.elements.body.value;
+  noteForm.querySelectorAll(".field-error").forEach((el) => { el.textContent = ""; });
+  const formError = document.querySelector("#note-form-error");
+  formError.textContent = "";
+  if (!title) {
+    noteForm.querySelector('[data-error="title"]').textContent = "Give the note a title.";
+    noteForm.elements.title.setAttribute("aria-invalid", "true");
+    noteForm.elements.title.focus();
+    return;
+  }
+  // Edits send only what changed, so a teammate's edit to the other field is kept.
+  const changes = {};
+  if (!original || original.title !== title) changes.title = title;
+  if (!original || original.body !== body) changes.body = body;
+  if (original && !Object.keys(changes).length) {
+    noteDialog.close();
+    return;
+  }
+  const submit = document.querySelector("#note-submit");
+  submit.disabled = true;
+  try {
+    const result = original
+      ? await updateNoteRequest(activeGroup.id, original.id, changes)
+      : await createNoteRequest(activeGroup.id, changes);
+    if (!result.ok) {
+      formError.textContent = result.data.error ?? "Could not save the note.";
+      for (const [name, text] of Object.entries(result.data.fields ?? {})) {
+        const slot = noteForm.querySelector(`[data-error="${name}"]`);
+        if (slot) slot.textContent = text;
+      }
+      return;
+    }
+    const saved = result.data.note;
+    groupNotes = [saved, ...groupNotes.filter((n) => n.id !== saved.id)];
+    noteDialog.close();
+    showToast(original ? "Note saved" : "Note added");
+    await loadActivity({ quiet: true });
+    renderApp();
+  } catch {
+    formError.textContent = "Could not reach the server. The note was not saved.";
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.querySelector("#delete-note").addEventListener("click", async () => {
+  if (!activeGroup || !editingNoteId) return;
+  const note = groupNotes.find((n) => n.id === editingNoteId);
+  if (!note || !confirm(`Delete the note “${note.title}”? This can't be undone.`)) return;
+  const result = await deleteNoteRequest(activeGroup.id, note.id);
+  if (!result.ok) {
+    document.querySelector("#note-form-error").textContent = result.data.error ?? "Could not delete the note.";
+    return;
+  }
+  groupNotes = groupNotes.filter((n) => n.id !== note.id);
+  noteDialog.close();
+  showToast("Note deleted");
+  renderApp();
+});
+
+async function handleFeedbackSubmit(form) {
+  const { page, param: memberId } = currentRoute();
+  if (!activeGroup || page !== "members" || !memberId || feedbackSaving) return;
+  const data = new FormData(form);
+  const body = {
+    teamwork: Number(data.get("teamwork")),
+    communication: Number(data.get("communication")),
+    reliability: Number(data.get("reliability")),
+    comment: String(data.get("comment") ?? ""),
+  };
+  feedbackFieldErrors = {};
+  for (const c of memberFeedback?.criteria ?? []) {
+    if (!body[c.key]) feedbackFieldErrors[c.key] = "Choose a rating from 1 to 5.";
+  }
+  if (Object.keys(feedbackFieldErrors).length) {
+    feedbackFormError = "Choose a rating for each question.";
+    if (memberFeedback) memberFeedback = { ...memberFeedback, mine: { ...(memberFeedback.mine ?? {}), ...body } };
+    renderApp();
+    document.querySelector('#feedback-form fieldset[aria-invalid="true"] input')?.focus();
+    return;
+  }
+  feedbackSaving = true;
+  feedbackFormError = "";
+  renderApp();
+  let saved = false;
+  try {
+    const result = await saveFeedbackRequest(activeGroup.id, memberId, body);
+    if (!result.ok) {
+      feedbackFormError = result.data.error ?? "Could not save feedback.";
+      feedbackFieldErrors = result.data.fields ?? {};
+      return;
+    }
+    memberFeedback = { ...memberFeedback, mine: result.data.feedback };
+    feedbackOverview = null;
+    saved = true;
+    showToast("Feedback saved");
+  } catch {
+    feedbackFormError = "Could not reach the server. Your feedback was not saved.";
+  } finally {
+    feedbackSaving = false;
+    if (currentRoute().param === memberId) {
+      renderApp();
+      if (saved) {
+        await loadMemberFeedback(memberId);
+        if (currentRoute().param === memberId) renderApp();
+      }
+    }
+  }
+}
 
 main.addEventListener("click", async (event) => {
   if (event.target.id === "resend-code-btn") {
@@ -1925,6 +2408,49 @@ main.addEventListener("click", async (event) => {
     showToast("Attachment deleted");
     await loadMessages({ quiet: true });
     renderApp();
+    return;
+  }
+
+  if (action === "reload-notifications") {
+    await loadNotifications();
+    render({ focus: true });
+    return;
+  }
+
+  if (action === "reload-files") {
+    await loadFilesAndNotes();
+    renderApp({ focus: true });
+    return;
+  }
+
+  if (action === "reload-feedback") {
+    await loadFeedbackOverview();
+    renderApp({ focus: true });
+    return;
+  }
+
+  if (action === "new-note") {
+    openNoteDialog();
+    return;
+  }
+
+  if (action === "edit-note" && id) {
+    openNoteDialog(id);
+    return;
+  }
+
+  if (action === "delete-file" && id && activeGroup) {
+    const file = groupFiles.find((f) => f.id === id);
+    if (!confirm(`Delete “${file?.fileName ?? "this file"}”? Group members will no longer be able to download it.`)) return;
+    const result = await deleteAttachment(activeGroup.id, id);
+    if (!result.ok) {
+      showToast(result.data.error ?? "Could not delete the file");
+      return;
+    }
+    groupFiles = groupFiles.filter((f) => f.id !== id);
+    showToast("File deleted");
+    renderApp();
+    loadMessages({ quiet: true }).catch(() => {});
     return;
   }
 
@@ -2023,6 +2549,11 @@ main.addEventListener("submit", async (event) => {
     handleJoinGroup(event.target);
     return;
   }
+  if (event.target.id === "feedback-form") {
+    event.preventDefault();
+    handleFeedbackSubmit(event.target);
+    return;
+  }
   if (event.target.id !== "chat-form" || !state || !activeGroup) return;
   event.preventDefault();
   const input = event.target.elements.text;
@@ -2088,6 +2619,7 @@ main.addEventListener("submit", async (event) => {
     chatSendError = "";
     applyMessagesFromServer([...(state.messages ?? []), result.data.message]);
     showToast(attachmentId ? "File shared" : "Message sent");
+    if (attachmentId) groupFiles = [];
     await loadActivity({ quiet: true });
     chatForceScrollBottom = true;
   } catch {
@@ -2160,6 +2692,7 @@ logoutButton.addEventListener("click", async () => {
       showToast(result.data?.error ?? "Could not sign out. Try again.");
       return;
     }
+    try { localStorage.removeItem(LAST_GROUP_KEY); } catch { /* storage may be off */ }
     setChromeForAuth(null);
     showToast(result.ok ? "Signed out" : "Signed out on this device");
     location.hash = "#/login";

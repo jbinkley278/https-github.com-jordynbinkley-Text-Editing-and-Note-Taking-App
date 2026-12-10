@@ -124,7 +124,7 @@ main:focus { outline: none; }
 .move-buttons { display: flex; flex-direction: column; border-left: 1px solid #eef0f5; }
 .move-buttons button { flex: 1; width: 36px; min-height: 30px; background: none; border: 0; color: var(--navy); font-weight: 700; }
 .move-buttons button:hover:not(:disabled) { background: var(--accent-soft); }
-.move-buttons button:disabled { color: #c3c7d3; cursor: default; }
+.move-buttons button:disabled { color: #d5d8e1; background: #f6f7fa; cursor: not-allowed; font-weight: 400; }
 
 /* ---- dialogs ---- */
 dialog { width: min(520px, calc(100vw - 24px)); border: 0; border-radius: var(--radius); padding: 24px; box-shadow: 0 20px 50px #1f233340; }
@@ -298,3 +298,49 @@ dialog [aria-invalid="true"] { border-color: var(--red); }
   .topbar { gap: 6px; padding-left: 12px; padding-right: 12px; }
   .logout-btn { white-space: nowrap; }
 }
+
+/* Final release: notifications, files and notes, peer feedback, usability fixes */
+.stat-note { font-size: .8rem; font-weight: 700; }
+.stat-note.overdue { color: #b42318; }
+.notif-link { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; color: var(--navy); }
+.notif-link:hover { background: var(--accent-soft); }
+.notif-link .badge { position: absolute; top: -4px; right: -6px; min-width: 18px; padding: 0 5px; font-size: .7rem; line-height: 18px; }
+body.signed-out .notif-link, body.no-group .notif-link { display: none; }
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 10px 8px; border-bottom: 1px solid var(--border); border-radius: 8px; }
+.notification:last-child { border-bottom: 0; }
+.notification.is-new { background: var(--accent-soft); }
+.notification a { color: var(--text); text-decoration: none; }
+.notification a:hover { text-decoration: underline; }
+.notification-when { font-size: .8rem; white-space: nowrap; }
+.new-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-size: .7rem; font-weight: 700; }
+.kind-overdue a { color: #b42318; font-weight: 700; }
+.note-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.note-card { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.note-card h3 { margin: 0; font-size: 1rem; }
+.note-body { white-space: pre-wrap; margin: 0; color: #3f4456; overflow-wrap: anywhere; }
+.note-card .btn-secondary { align-self: flex-start; margin-top: auto; }
+.file-list { list-style: none; margin: 0; padding: 0; }
+.file-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.file-row:last-child { border-bottom: 0; }
+.file-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.file-main a { overflow-wrap: anywhere; }
+#note-dialog textarea { min-height: 220px; font-family: inherit; }
+.feedback-form fieldset.rating { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; }
+.feedback-form fieldset.rating[aria-invalid="true"] { border-color: #b42318; }
+.feedback-form legend { font-weight: 700; padding: 0 4px; }
+.feedback-form .rating label { display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; font-weight: 400; }
+.rating-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 8px 0; }
+.rating-summary div { padding: 10px 12px; border-radius: 10px; background: #f6f7fb; }
+.rating-summary dt { color: #3f4456; font-size: .85rem; }
+.rating-summary dd { margin: 2px 0 0; font-size: 1.2rem; font-weight: 700; }
+.feedback-comments { margin: 8px 0 0; padding-left: 18px; color: #3f4456; }
+.feedback-list { list-style: none; margin: 0; padding: 0; }
+.feedback-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.feedback-list li:last-child { border-bottom: 0; }
+.feedback-list li > a:first-of-type { flex: 1; font-weight: 700; }
+.small { font-size: .82rem; }
+.feedback-form > label { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; font-weight: 700; }
+.feedback-form textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.feedback-form .btn-primary { margin-right: 10px; }
+.note-body { font-size: .92rem; line-height: 1.4; }

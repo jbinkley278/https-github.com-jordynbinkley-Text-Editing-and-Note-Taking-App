@@ -15,7 +15,8 @@ function tempDir(name) {
 test("the static build holds only the public page and browser files", () => {
   const out = path.join(tempDir("build"), "dist");
   try {
-    const { files } = buildStatic({ outDir: out });
+    // Compare with forward slashes so the test also passes on Windows.
+    const files = buildStatic({ outDir: out }).files.map((file) => file.split(path.sep).join("/"));
 
     assert.ok(files.includes("index.html"));
     for (const required of ["src/app.js", "src/api.js", "src/styles.css", "src/landing.css", "src/landing.js", "src/landing-shader.js"]) {
@@ -23,7 +24,7 @@ test("the static build holds only the public page and browser files", () => {
     }
 
     for (const file of files) {
-      const top = file.split(path.sep)[0];
+      const top = file.split("/")[0];
       assert.ok(top === "index.html" || top === "src", `unexpected top-level entry: ${file}`);
       if (file !== "index.html") {
         assert.ok(PUBLIC_EXTENSIONS.has(path.extname(file)), `unexpected file type: ${file}`);

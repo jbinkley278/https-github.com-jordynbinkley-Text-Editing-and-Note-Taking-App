@@ -12,6 +12,9 @@ export const ACTIONS = {
   EVENT_CREATED: "event.created",
   EVENT_UPDATED: "event.updated",
   EVENT_DELETED: "event.deleted",
+  NOTE_CREATED: "note.created",
+  NOTE_UPDATED: "note.updated",
+  NOTE_DELETED: "note.deleted",
 };
 
 export const ACTION_LABELS = {
@@ -24,17 +27,21 @@ export const ACTION_LABELS = {
   [ACTIONS.EVENT_CREATED]: "Meetings created",
   [ACTIONS.EVENT_UPDATED]: "Meetings updated",
   [ACTIONS.EVENT_DELETED]: "Meetings deleted",
+  [ACTIONS.NOTE_CREATED]: "Notes written",
+  [ACTIONS.NOTE_UPDATED]: "Notes edited",
+  [ACTIONS.NOTE_DELETED]: "Notes deleted",
 };
 
 export const ACTIVITY_MEASURE_NOTE =
-  "Totals count recorded GroupFlow actions when activity logging succeeds (creates, edits, status moves, messages, meetings). Activity is best-effort after mutations—not atomic or guaranteed—so contribution totals may be incomplete. They are not a measure of effort, quality, or work done outside the app.";
+  "Totals count actions taken in GroupFlow: creating, editing, and moving tasks, sending messages, scheduling meetings, and writing notes. They are not a measure of effort, quality, or work done outside the app, and they may be incomplete.";
 
 export const ACTIVITY_TRACKED_NOTE =
-  "Activity tracking began with this feature. Older actions were not backfilled. Logging is best-effort after successful mutations and is not guaranteed.";
+  "Counting started when this feature was added, and earlier actions were not backfilled. A count is not guaranteed if saving it fails.";
 
 export async function ensureActivityIndexes(db) {
   await db.collection("activity").createIndex({ groupId: 1, createdAt: -1 });
   await db.collection("activity").createIndex({ groupId: 1, actorId: 1, createdAt: -1 });
+  await db.collection("activity").createIndex({ groupId: 1, entityId: 1, createdAt: -1 });
 }
 
 export function publicActivity(doc) {

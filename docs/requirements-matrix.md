@@ -1,6 +1,6 @@
 # GroupFlow requirements matrix
 
-**Status: Draft — pending team confirmation.**
+**Status: Final release candidate, 2026-12-09.** FR-11, FR-15, and FR-16 were finished on branch `brandon/final-release`; see "Final release changes" at the end.
 
 **Source.** The 18 functional requirements in section 4 of `GroupFlow_SRS_18_Requirements_Provisional.docx` (supplied with the handoff, itself provisional). Its requirement table was compared with the in-repo text export `docs/reference/GroupFlow_SRS_Context.md` and the wording is identical. The export's header names a different file (`SRS_GroupFlow_Group6_Ready_to_Submit.docx`); the team should confirm which DOCX is the approved one. IDs are FR-01 to FR-18 in table order. Nothing here adds, renumbers, or reinterprets a requirement.
 
@@ -22,16 +22,16 @@
 | FR-08 Task Detail | "shall display task description, assignee, due date, priority, and subtask completion information" | R1 | **Complete** | `test/tasks.test.mjs`; browser | — |
 | FR-09 Calendar / Deadlines | "shall display project deadlines and team meetings in a shared calendar view" | R1 | **Complete** | `test/events.test.mjs`; browser: task deadline and meetings with stored time zone | — |
 | FR-10 Group Chat | "shall allow project members to send and view messages in a shared group conversation" | R1 | **Complete** | `test/messages.test.mjs`, `test/attachments.test.mjs`; browser: two accounts | New messages arrive by polling about every 3 seconds. |
-| FR-11 Notifications | "shall notify users about unread messages, upcoming deadlines, assigned tasks, and significant task updates" | R2 | **Partial** | `test/unread.test.mjs`, `test/dashboard.test.mjs`; browser: unread badge updates live and survives reload | All four items are visible in the app (unread badge and count, upcoming deadlines, "Your open tasks", recent activity). Nothing alerts a user who is not looking at the app, and nothing marks an assignment or task update as new for that user. See decision 2. |
+| FR-11 Notifications | "shall notify users about unread messages, upcoming deadlines, assigned tasks, and significant task updates" | R2 | **Complete** (in-app) | `test/finalFeatures.test.mjs`, `test/unread.test.mjs`; browser: bell badge counts new items, Notifications page lists them with "New" markers, opening it clears the count | Notifications page and top-bar bell: tasks assigned to you, teammates' changes to your tasks, new or changed meetings, new notes, your open tasks due within two days or overdue, and a link to unread chat. Each user has their own "seen" time. In-app only; email and push stay future work, as the SRS describes them. |
 | FR-12 Progress Analytics | "shall calculate and display overall project progress and task completion distribution" | R1 | **Complete** | Browser: Progress page; task tests | — |
 | FR-13 Contribution Activity | "shall record project activity that can be summarized by member" | R1 | **Complete** | `test/activity.test.mjs`; browser: per-member totals | Recorded after the main change succeeds, as a separate write. If that write fails the action still succeeds and the total under-counts (logged on the server). The SRS does not require the two to be atomic; the UI says totals may be incomplete. |
 | FR-14 Member Profile | "shall display a member profile with basic identity, role, contribution summary, and recent activity" | R1 | **Complete** | `test/profile.test.mjs`; browser | — |
-| FR-15 Shared Files / Notes | "shall provide a centralized location for project files and shared project information" | R2 | **Partial** | `test/attachments.test.mjs`, `test/attachmentCleanup.test.mjs`; browser: upload, download, delete, access denied | Files can be shared in chat, but they are scattered through the conversation; there is no single place listing them and no shared notes or information area. See decision 3. |
-| FR-16 Peer Feedback | "should allow group members to record structured peer feedback tied to project participation" | R2 | **Missing** | — | Not started. "Should", R2. See decision 4. |
+| FR-15 Shared Files / Notes | "shall provide a centralized location for project files and shared project information" | R2 | **Complete** | `test/finalFeatures.test.mjs`, `test/attachments.test.mjs`; browser: create, edit, and delete notes; files list; outsider gets 403 | Files & Notes page: every file shared in chat in one list (download, delete by uploader or coordinator), plus shared notes any member can write and edit. A note can be deleted by its author or the coordinator. |
+| FR-16 Peer Feedback | "should allow group members to record structured peer feedback tied to project participation" | R2 | **Complete** | `test/finalFeatures.test.mjs`; browser: rate a teammate, missing-rating error, revise, overview counts | Each member rates each teammate 1–5 on teamwork, communication, and meeting deadlines, with an optional comment, from the teammate's profile (which also shows their assigned tasks and recorded activity). The person rated and the coordinator see averages and comments without names. One entry per pair; saving again replaces it. |
 | FR-17 Search / Filter | "should allow users to find tasks or project items using simple search or filtering controls" | R2 | **Complete** (minimal) | `boardFilter` in `src/app.js`; browser: All tasks / My tasks | The wording asks for search **or** filtering; the board has one filter. There is no text search. |
 | FR-18 Logout | "shall allow users to securely end their session" | R1 | **Complete** | `test/auth.test.mjs` (old token rejected after logout; failure reported when the database is down); browser: success, simulated network failure, simulated server error | — |
 
-**Count:** 15 complete (FR-01 with a deployment caveat), 2 partial (FR-11, FR-15), 1 missing (FR-16). All three open items are R2.
+**Count:** 18 of 18 complete (FR-01 with a deployment caveat; FR-11 in-app only; FR-17 minimal).
 
 ## Other SRS statements checked
 
@@ -63,3 +63,15 @@ These appear in the SRS as background, a planning sketch, or future work. None i
 2. **FR-11.** Do the in-app indicators count as "notify", or is something more active required (a notification list, per-user "new" markers, or email)?
 3. **FR-15.** Is a Files page that lists a group's existing chat attachments enough, or is a shared notes area also required? The Files page is the smallest change that would give files one central place.
 4. **FR-16.** Build peer feedback for this release, or record it as deferred?
+
+## Final release changes (2026-12-09)
+
+Decisions 2–4 above were settled by building the smallest version that meets each requirement's wording:
+
+- **FR-11:** an in-app notification list with per-user "new" markers (not email or push).
+- **FR-15:** a Files & Notes page: chat attachments listed in one place, plus shared notes.
+- **FR-16:** structured peer feedback on three 1–5 scales with an optional comment, visible without names to the person rated and the coordinator.
+
+Decision 1 (task permissions) is unchanged: any member can edit tasks.
+
+The same branch fixed the issues from the usability study (`docs/usability-changes.md`). Checked with `npm test` (220 passing, 4 new) and a browser walkthrough recorded in `docs/acceptance-results.md`. Local only; nothing was deployed.

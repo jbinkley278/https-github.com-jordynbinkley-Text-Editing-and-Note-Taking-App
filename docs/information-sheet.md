@@ -39,6 +39,7 @@ The repo is still called "Text-Editing-and-Note-Taking-App". At the start of the
 ## Where things stand (December 7, 2026)
 
 - The app runs locally end to end: sign-up with email verification, groups and invite links, task board, calendar and meetings, group chat with file attachments, progress, member profiles, and logout.
-- 15 of the 18 SRS requirements are complete. FR-11 (notifications) and FR-15 (shared files and notes) are partly done, and FR-16 (peer feedback) hasn't been started. All three are R2 (second release) items.
+- All 18 SRS requirements are complete as of December 9: notifications (FR-11), the Files & Notes page (FR-15), and peer feedback (FR-16) were the last three. Notifications are in-app only.
+- The fixes from our five-person usability study are in [usability-changes.md](usability-changes.md).
 - The automated test suite runs on every pull request through GitHub Actions.
 - It isn't deployed yet. Hosting, a production database, an email sending domain and real captcha keys still need to be set up. See [deploy-prep.md](deploy-prep.md).
