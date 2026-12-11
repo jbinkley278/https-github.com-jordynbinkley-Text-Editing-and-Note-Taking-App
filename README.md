@@ -4,6 +4,34 @@ CSCE 3444 Group 6. GroupFlow keeps a student team’s tasks, deadlines, chat, an
 
 **Team:** Tobi Akere, Brandon Clair, Sandesh Pariyar, Jordyn Binkley
 
+## Quick start for graders (no setup)
+
+You need [Node.js 18 or newer](https://nodejs.org). No database, accounts, or `.env` file.
+
+```bash
+git clone https://github.com/jbinkley278/https-github.com-jordynbinkley-Text-Editing-and-Note-Taking-App.git groupflow
+cd groupflow
+npm install
+npm run demo
+```
+
+Then open <http://localhost:3000>. The first run downloads a temporary copy of MongoDB (about 600 MB), so it can take a few minutes; later runs start in seconds.
+
+| Email | Role |
+| --- | --- |
+| `brandon@groupflow.demo` | Team Coordinator (can create invite links) |
+| `tobi@groupflow.demo` | Student Member |
+| `sandesh@groupflow.demo` | Student Member |
+| `jordyn@groupflow.demo` | Student Member |
+
+Password for all four: `GroupFlow2026!`
+
+The demo group already has tasks, meetings, chat messages with a shared file, a note, and some peer feedback. To see two people working together, sign in as two of them, one in a normal browser window and one in a private window. **Create an account** also works (sign-up uses a slider puzzle, and no email is sent).
+
+Everything is kept in memory and is deleted when you stop the demo with Ctrl+C. If port 3000 is busy, run `PORT=3010 npm run demo` (PowerShell: `$env:PORT=3010; npm run demo`).
+
+The rest of this README covers a full setup with your own MongoDB.
+
 ## Architecture
 
 | Layer | Stack |
